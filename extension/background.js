@@ -309,6 +309,23 @@ async function handleGetState() {
     site && Array.isArray(state.bySite[site]) ? { [site]: state.bySite[site] } : {}
   )[site] || [];
 
+  // 识别当前浏览器里的登录态是否就是某条已保存会话。
+  // 只做展示/交互提示用：识别失败不影响正常保存，调用方仍然可以走新建流程。
+  let currentMatch = null;
+  if (site && list.some(function (profile) {
+    return Array.isArray(profile.cookies) && profile.cookies.length > 0;
+  })) {
+    try {
+      const liveCookies = await collectCookiesForSite(site);
+      const matched = core.matchCurrentProfile(list, liveCookies);
+      if (matched) {
+        currentMatch = { profileId: matched.profileId, label: matched.label };
+      }
+    } catch (err) {
+      currentMatch = null;
+    }
+  }
+
   return {
     ok: true,
     site: site,
@@ -317,6 +334,7 @@ async function handleGetState() {
     canOperate: Boolean(site) && isInjectableUrl(tab && tab.url),
     // 点击工具栏图标时的打开方式：sidepanel（默认）或 popup
     uiMode: state.settings.uiMode,
+    currentMatch: currentMatch,
     profiles: list.map(function (profile) {
       return core.summarizeProfile(profile);
     })
@@ -341,21 +359,46 @@ async function handleSaveProfile(message) {
     return { ok: false, error: '当前站点没有可保存的 Cookie 或网页存储，请确认已登录' };
   }
 
-  const profile = core.createProfile({
-    label: message.label,
-    fallbackLabel: core.getHostname(tab.url),
-    site: site,
-    cookies: cookies,
-    storages: storages
-  });
+  const targetId = typeof message.targetId === 'string' ? message.targetId : '';
 
   // 同一账号（同邮箱）再次保存时直接覆盖，不新增重复条目。
   // upsert 依赖读到的当前列表，必须放进队列，否则并发保存会互相覆盖。
+  // targetId 是 UI 根据当前登录态匹配到的已有会话：命中时直接原地更新它，
+  // 保留原 id / 名称 / 创建时间，不要求用户再输入一次名字。
   let outcome = null;
+  let savedProfile = null;
+  let targetError = '';
   await mutateState(function (state) {
-    outcome = core.upsertProfile(state.bySite[site], profile);
+    const list = Array.isArray(state.bySite[site]) ? state.bySite[site] : [];
+    let target = null;
+    if (targetId) {
+      target = list.find(function (p) {
+        return p && p.id === targetId && p.deleted !== true;
+      });
+      if (!target) {
+        targetError = '要更新的会话不存在，可能已被删除';
+        return;
+      }
+    }
+
+    const nextProfile = core.createProfile({
+      id: target ? target.id : undefined,
+      label: target ? target.label : message.label,
+      fallbackLabel: core.getHostname(tab.url),
+      site: site,
+      cookies: cookies,
+      storages: storages,
+      createdAt: target ? target.createdAt : undefined,
+      email: target ? target.accountEmail : undefined,
+      sourceSignature: target ? target.sourceSignature : '',
+      sourceOriginUrl: target ? target.sourceOriginUrl : ''
+    });
+    outcome = core.upsertProfile(list, nextProfile);
     state.bySite[site] = outcome.list;
+    savedProfile = outcome.list.find(function (p) { return p && p.id === nextProfile.id; }) || nextProfile;
   });
+  if (targetError) return { ok: false, error: targetError };
+  const profile = savedProfile;
 
   let signedOut = false;
   if (message.mode === 'exit') {

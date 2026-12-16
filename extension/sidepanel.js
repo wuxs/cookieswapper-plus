@@ -58,6 +58,8 @@ const els = {
 
 /** 当前面板对应的站点键，由 GET_STATE 写入。 */
 let currentSite = '';
+/** 当前浏览器登录态匹配到的已保存会话（{ profileId, label }），没有则为 null。 */
+let currentMatch = null;
 /** 待保存的会话是「仅保存」还是「保存并退出」。 */
 let pendingSaveMode = 'keep';
 let toastTimer = null;
@@ -111,6 +113,19 @@ function renderSite(state) {
   els.btnSave.disabled = !usable;
   els.btnSaveExit.disabled = !usable;
   els.btnSignOut.disabled = !usable;
+
+  // 当前登录态已匹配到某条已保存会话时，按钮语义从「新建保存」变成
+  // 「直接更新这条已有会话」，不再弹出要求输入名称的表单。
+  const matched = currentMatch && currentMatch.profileId;
+  els.btnSave.textContent = matched ? '更新当前会话' : '保存当前会话';
+  els.btnSaveExit.textContent = matched ? '更新并退出' : '保存并退出';
+  const targetLabel = matched ? String(currentMatch.label || '') : '';
+  els.btnSave.title = matched
+    ? '当前登录会话与已保存会话「' + targetLabel + '」相同，点击直接更新'
+    : '';
+  els.btnSaveExit.title = matched
+    ? '更新已保存会话「' + targetLabel + '」并退出当前登录'
+    : '';
 }
 
 /** 显示方式选择：弹窗 vs 侧边栏。 */
@@ -382,6 +397,7 @@ async function refresh() {
   try {
     const state = unwrap(await send('GET_STATE'), '读取状态失败');
     currentSite = state.site || '';
+    currentMatch = state.currentMatch && state.currentMatch.profileId ? state.currentMatch : null;
     renderSite(state);
     renderUiMode(state);
     renderProfiles(state.profiles || []);
@@ -408,16 +424,20 @@ function closeSaveForm() {
   els.labelInput.value = '';
 }
 
-async function confirmSave() {
-  const label = els.labelInput.value.trim();
+/**
+ * 提交保存（targetId 为空 = 新建；非空 = 直接更新匹配到的那条已有会话）。
+ * 新建走表单，更新是按钮一键完成，结果反馈与 toast 复用同一套文案。
+ */
+async function persistSave(label, mode, targetId) {
+  els.btnSave.disabled = true;
+  els.btnSaveExit.disabled = true;
   els.btnSaveConfirm.disabled = true;
   setStatus('保存中…', 'busy');
 
   try {
-    const result = unwrap(
-      await send('SAVE_PROFILE', { label: label, mode: pendingSaveMode }),
-      '保存失败'
-    );
+    const payload = { label: label, mode: mode };
+    if (targetId) payload.targetId = targetId;
+    const result = unwrap(await send('SAVE_PROFILE', payload), '保存失败');
     closeSaveForm();
     await refresh();
 
@@ -430,7 +450,22 @@ async function confirmSave() {
     showToast(err.message, 'error');
   } finally {
     els.btnSaveConfirm.disabled = false;
+    els.btnSave.disabled = false;
+    els.btnSaveExit.disabled = false;
   }
+}
+
+async function confirmSave() {
+  return persistSave(els.labelInput.value.trim(), pendingSaveMode, '');
+}
+
+/** 点「保存当前会话 / 保存并退出」：已匹配到已有会话就直接更新，否则弹出名称表单。 */
+function handleSaveButton(mode) {
+  if (currentMatch && currentMatch.profileId) {
+    persistSave(currentMatch.label || '', mode, currentMatch.profileId);
+    return;
+  }
+  openSaveForm(mode);
 }
 
 // ───────────────────────────── 应用会话 ─────────────────────────────
@@ -867,8 +902,8 @@ async function importProfiles(file) {
 
 // ───────────────────────────── 事件绑定 ─────────────────────────────
 
-els.btnSave.addEventListener('click', function () { openSaveForm('keep'); });
-els.btnSaveExit.addEventListener('click', function () { openSaveForm('exit'); });
+els.btnSave.addEventListener('click', function () { handleSaveButton('keep'); });
+els.btnSaveExit.addEventListener('click', function () { handleSaveButton('exit'); });
 els.btnSaveCancel.addEventListener('click', closeSaveForm);
 els.btnSaveConfirm.addEventListener('click', confirmSave);
 els.labelInput.addEventListener('keydown', function (event) {

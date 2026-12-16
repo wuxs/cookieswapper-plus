@@ -36,6 +36,7 @@ const {
   sanitizeStorageBag,
   createProfile,
   upsertProfile,
+  matchCurrentProfile,
   cloneBySite,
   parseStoredState,
   mergeProfiles,
@@ -1367,4 +1368,148 @@ test('mergeProfilesByTime 抵御原型污染', () => {
   );
   assert.equal(Object.prototype.hasOwnProperty.call(r.bySite, '__proto__'), false);
   assert.equal({}.polluted, undefined);
+});
+
+// ───────────────────────────── 当前登录态匹配 ─────────────────────────────
+
+function matchCookie(name, value, extra) {
+  return Object.assign({
+    name: name,
+    value: value,
+    domain: '.example.com',
+    path: '/',
+    storeId: '0',
+    expirationDate: 4102444800,
+    secure: true,
+    httpOnly: true,
+    sameSite: 'lax'
+  }, extra || {});
+}
+
+test('matchCurrentProfile：当前会话命中已保存账号，非身份 cookie 变化不影响', () => {
+  const alice = createProfile({
+    id: 'p_alice', label: 'Alice', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'aaa'), matchCookie('theme', 'dark')]
+  });
+  const bob = createProfile({
+    id: 'p_bob', label: 'Bob', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'bbb'), matchCookie('theme', 'dark')]
+  });
+  const match = matchCurrentProfile(
+    [alice, bob],
+    [matchCookie('sessionid', 'aaa'), matchCookie('theme', 'light')],
+    2000
+  );
+  assert.equal(match.profileId, 'p_alice');
+  assert.equal(match.label, 'Alice');
+});
+
+test('matchCurrentProfile：同站点另一个未保存账号不会被误判为已有会话', () => {
+  const alice = createProfile({
+    id: 'p_alice', label: 'Alice', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'aaa'), matchCookie('theme', 'dark')]
+  });
+  const match = matchCurrentProfile(
+    [alice],
+    [matchCookie('sessionid', 'bbb'), matchCookie('theme', 'dark')],
+    2000
+  );
+  assert.equal(match, null);
+});
+
+test('matchCurrentProfile：允许单个会话 cookie 轮换，只要其它身份 cookie 仍一致', () => {
+  const saved = createProfile({
+    id: 'p_gh', label: 'GitHub', site: 'example.com', now: 1000,
+    cookies: [
+      matchCookie('_gh_sess', 'old-rotating'),
+      matchCookie('user_session', 'stable-session'),
+      matchCookie('dotcom_user', 'alice'),
+      matchCookie('theme', 'dark')
+    ]
+  });
+  const match = matchCurrentProfile(
+    [saved],
+    [
+      matchCookie('_gh_sess', 'new-rotating'),
+      matchCookie('user_session', 'stable-session'),
+      matchCookie('dotcom_user', 'alice'),
+      matchCookie('theme', 'light')
+    ],
+    2000
+  );
+  assert.equal(match.profileId, 'p_gh');
+});
+
+test('matchCurrentProfile：没有身份类 cookie 时按完整快照保守匹配', () => {
+  const saved = createProfile({
+    id: 'p_plain', label: 'Plain', site: 'example.com', now: 1000,
+    cookies: [matchCookie('alpha', '1'), matchCookie('beta', '2')]
+  });
+  const same = matchCurrentProfile(
+    [saved],
+    [matchCookie('alpha', '1'), matchCookie('beta', '2'), matchCookie('gamma', '3')],
+    2000
+  );
+  assert.equal(same.profileId, 'p_plain');
+
+  const changed = matchCurrentProfile(
+    [saved],
+    [matchCookie('alpha', '1'), matchCookie('beta', 'changed')],
+    2000
+  );
+  assert.equal(changed, null, '同 key 不同值视为冲突，不误认');
+});
+
+test('matchCurrentProfile：忽略墓碑、无登录态会话和过期 cookie', () => {
+  const tombstone = createProfile({
+    id: 'p_dead', label: 'Dead', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'aaa')]
+  });
+  tombstone.deleted = true;
+  const placeholder = createProfile({
+    id: 'p_empty', label: 'holder@example.com', site: 'example.com', now: 1000, cookies: []
+  });
+  const noUsable = createProfile({
+    id: 'p_expired', label: 'Expired', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'aaa')]
+  });
+  noUsable.cookies[0].expirationDate = 1;
+
+  const match = matchCurrentProfile(
+    [tombstone, placeholder, noUsable],
+    [matchCookie('sessionid', 'aaa')],
+    2000
+  );
+  assert.equal(match, null);
+  assert.equal(matchCurrentProfile([], [matchCookie('sessionid', 'aaa')], 2000), null);
+  assert.equal(matchCurrentProfile([tombstone], [], 2000), null);
+});
+
+test('matchCurrentProfile：多条候选选择身份 cookie 重合更多的一条', () => {
+  const first = createProfile({
+    id: 'p_a', label: 'A', site: 'example.com', now: 1000,
+    cookies: [matchCookie('sessionid', 'shared'), matchCookie('username', 'alice')]
+  });
+  const second = createProfile({
+    id: 'p_b', label: 'B', site: 'example.com', now: 2000,
+    cookies: [matchCookie('sessionid', 'shared'), matchCookie('username', 'bob')]
+  });
+  const match = matchCurrentProfile(
+    [first, second],
+    [matchCookie('sessionid', 'shared'), matchCookie('username', 'alice')],
+    3000
+  );
+  assert.equal(match.profileId, 'p_a');
+});
+test('matchCurrentProfile：共享的 csrf 类 cookie 不能掩盖会话 cookie 冲突', () => {
+  const saved = createProfile({
+    id: 'p_a', label: 'A', site: 'example.com', now: 1000,
+    cookies: [matchCookie('csrftoken', 'same'), matchCookie('sessionid', 'aaa')]
+  });
+  const match = matchCurrentProfile(
+    [saved],
+    [matchCookie('csrftoken', 'same'), matchCookie('sessionid', 'bbb')],
+    2000
+  );
+  assert.equal(match, null);
 });

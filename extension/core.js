@@ -769,6 +769,119 @@
   }
 
   /**
+   * cookie 名是否像「会话 / 身份」cookie。
+   *
+   * 纯启发式，不针对任何具体站点：只看名字里有没有会话、令牌、账号之类的词。
+   * 用来在比较当前浏览器 cookie 与已保存快照时，识别真正能区分账号的
+   * cookie，避免被语言、主题、统计类 cookie 的相同值误导。
+   */
+  const IDENTITY_COOKIE_NAME_RE = /(sess|jsession|phpsess|sid|auth|token|login|logged|remember|ticket|jwt|cred|credential)/i;
+  const IDENTITY_USER_COOKIE_RE = /(?:^|[._-])(?:user|username|userid|user_id|user_session|uid|account|account_id|accountid)$/i;
+
+  function isIdentityCookieName(name) {
+    if (typeof name !== 'string' || !name) return false;
+    return IDENTITY_COOKIE_NAME_RE.test(name) || IDENTITY_USER_COOKIE_RE.test(name);
+  }
+
+  /**
+   * 把 cookie 列表折叠成 key -> { name, value } 映射。
+   * 只保留仍可用且值非空的 cookie：空值 cookie 往往是开关/占位，拿来匹配会误判。
+   */
+  function cookieValueMap(cookies, nowMs) {
+    const map = new Map();
+    for (const cookie of dedupeCookies(cookies)) {
+      if (!isCookieUsable(cookie, nowMs)) continue;
+      const key = cookieKey(cookie);
+      const value = typeof cookie.value === 'string' ? cookie.value : '';
+      if (!key || !value) continue;
+      map.set(key, { name: cookie.name || '', value: value });
+    }
+    return map;
+  }
+
+  /**
+   * 在当前浏览器 cookie 与已保存会话之间找「同一个登录会话」。
+   *
+   * 返回最匹配的会话摘要（{ profileId, label, accountEmail }），找不到返回 null。
+   * 判定保守优先，宁可漏认也不误认而覆盖错账号：
+   *   1. 若快照里有名字像身份 cookie 的条目，要求至少一个同名同域的 key
+   *      与当前值完全一致，且一致的条数严格多于同 key 但值不同的身份
+   *      cookie 条数（允许站点轮换个别会话 cookie，同时其它身份 cookie
+   *      保持不变；但 CSRF 令牌这类共享 cookie 不能抵消会话 cookie 冲突）；
+   *   2. 若快照里完全没有像身份 cookie 的条目，则要求至少一个 key+value
+   *      完全一致、不存在同 key 不同值的冲突，且整体 Jaccard 相似度 >= 0.5；
+   *   3. 多条候选时取分数最高者，分数相同取最近更新的。
+   *
+   * 局限：这是根据 cookie 快照做的启发式判断。如果站点每次都轮换唯一的
+   * 身份 cookie，或把登录态只放在 localStorage，就可能识别不出来。
+   */
+  function matchCurrentProfile(profiles, currentCookies, nowMs) {
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    const list = Array.isArray(profiles) ? profiles : [];
+    const current = cookieValueMap(currentCookies, now);
+    if (!current.size) return null;
+
+    let best = null;
+    for (const profile of list) {
+      if (!isPlainObject(profile) || profile.deleted === true) continue;
+      if (!Array.isArray(profile.cookies) || !profile.cookies.length) continue;
+
+      const saved = cookieValueMap(profile.cookies, now);
+      if (!saved.size) continue;
+
+      let same = 0;
+      let changed = 0;
+      let identitySame = 0;
+      let identityChanged = 0;
+      let savedHasIdentity = false;
+
+      for (const entry of saved) {
+        const key = entry[0];
+        const cookie = entry[1];
+        const identity = isIdentityCookieName(cookie.name);
+        if (identity) savedHasIdentity = true;
+
+        const live = current.get(key);
+        if (!live) continue;
+        const equal = live.value === cookie.value;
+        if (equal) same += 1;
+        else changed += 1;
+        if (identity) {
+          if (equal) identitySame += 1;
+          else identityChanged += 1;
+        }
+      }
+
+      const unionTokens = saved.size + current.size - same;
+      const jaccard = unionTokens > 0 ? same / unionTokens : 0;
+
+      const matched = savedHasIdentity
+        ? identitySame > identityChanged
+        : same > 0 && changed === 0 && jaccard >= 0.5;
+      if (!matched) continue;
+
+      const score = identitySame * 1000000 + same * 1000 + Math.round(jaccard * 999);
+      const updatedAt = typeof profile.updatedAt === 'number' ? profile.updatedAt : 0;
+      if (!best || score > best.score || (score === best.score && updatedAt > best.updatedAt)) {
+        best = {
+          profileId: profile.id,
+          label: profile.label || '',
+          accountEmail: profile.accountEmail || '',
+          score: score,
+          updatedAt: updatedAt
+        };
+      }
+    }
+
+    if (!best) return null;
+    return {
+      profileId: best.profileId,
+      label: best.label,
+      accountEmail: best.accountEmail
+    };
+  }
+
+  /**
    * 导入合并。mode = 'merge'（按 id 覆盖同 id 的旧会话）或 'replace'（整体替换）。
    * 返回 { bySite, imported: [{site, id}] } —— 结果是新对象，不改动入参。
    */
@@ -1304,6 +1417,8 @@
     parseStoredState: parseStoredState,
     createProfile: createProfile,
     upsertProfile: upsertProfile,
+    matchCurrentProfile: matchCurrentProfile,
+    isIdentityCookieName: isIdentityCookieName,
     mergeProfiles: mergeProfiles,
     buildExportPayload: buildExportPayload,
     isForeignExport: isForeignExport,
