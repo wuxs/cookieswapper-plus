@@ -1,0 +1,24 @@
+# 仓库级忽略（各子目录另有自己的 .gitignore 管各自的语言生态）
+
+.DS_Store
+*.log
+
+# 编辑器 / 工具
+.code-review-graph/
+.worktrees/
+.vscode/
+.idea/
+
+# 抓包文件含真实账号凭据，绝不入库
+*.har
+
+# 运行时数据库（含用户密文，绝不入库）
+*.db
+*.db-wal
+*.db-shm
+
+# 本地环境与密钥
+.env
+.env.*
+*.crx
+*.pem

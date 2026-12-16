@@ -1,0 +1,20 @@
+{
+  "name": "cookieswapper-plus",
+  "description": "按域名保存与切换多账号 Cookie 会话的 Chrome MV3 扩展，支持端到端加密云同步。",
+  "private": true,
+  "version": "1.0.0",
+  "license": "MIT",
+  "author": "wuxs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wuxs/cookieswapper-plus.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e.js && node tests/e2e-import.js && node tests/e2e-sidepanel.js",
+    "test:sync": "node tests/e2e-sync.js"
+  }
+}
