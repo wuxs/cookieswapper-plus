@@ -491,7 +491,7 @@ async function handleRenameProfile(message) {
   let renamed = null;
   await mutateState(function (state) {
     const list = Array.isArray(state.bySite[site]) ? state.bySite[site] : [];
-    const profile = list.find(function (p) { return p.id === message.id; });
+    const profile = list.find(function (p) { return p.id === message.id && p.deleted !== true; });
     if (!profile) return;
     profile.label = core.normalizeLabel(message.label, profile.label);
     profile.updatedAt = Date.now();
@@ -512,7 +512,7 @@ async function handleDeleteProfile(message) {
   await mutateState(function (state) {
     const list = state.bySite[site];
     if (!Array.isArray(list)) return;
-    const target = list.find(function (p) { return p.id === message.id; });
+    const target = list.find(function (p) { return p.id === message.id && p.deleted !== true; });
     if (!target) return;
     deleted = true;
 
@@ -678,9 +678,6 @@ async function runSync() {
       const remote = await fetchRemote(endpoint);
       if (!remote.ok) return remote;
 
-      const state = await readState();
-      const localBySite = state.bySite || {};
-
       // 首次上传（服务端 404）：没有远端内容可合并，直接推本地
       const remoteBySite = remote.empty
         ? {}
@@ -690,18 +687,15 @@ async function runSync() {
         return { ok: false, error: '解密失败：空间名称或凭据与云端数据不匹配' };
       }
 
-      const merged = core.mergeProfilesByTime(localBySite, remoteBySite);
-      const pruned = core.pruneTombstones(merged.bySite, Date.now());
+      // 在同一次排队操作里读取最新数据并合并，避免覆盖拉取或解密期间的本地删除。
+      let changed = false;
+      const state = await mutateState(function (s) {
+        const merged = core.mergeProfilesByTime(s.bySite, remoteBySite);
+        changed = merged.changed;
+        s.bySite = core.pruneTombstones(merged.bySite, Date.now());
+      });
 
-      // 先回写本地（拉取到的更新要落到本地，否则下次又得重新拉）
-      if (merged.changed) {
-        await mutateState(function (s) {
-          // 保留墓碑（合并结果里带），但 UI 渲染时会过滤
-          s.bySite = pruned;
-        });
-      }
-
-      const ciphertext = await core.encryptPayload(name, credential, { bySite: pruned });
+      const ciphertext = await core.encryptPayload(name, credential, { bySite: state.bySite });
       if (!ciphertext) return { ok: false, error: '加密失败' };
 
       const pushed = await pushRemote(endpoint, ciphertext, remote.version);
@@ -714,7 +708,7 @@ async function runSync() {
 
       const summary = '已同步（服务端版本 ' + pushed.version + '）';
       setSyncState(true, summary);
-      return { ok: true, changed: merged.changed, version: pushed.version, message: summary };
+      return { ok: true, changed: changed, version: pushed.version, message: summary };
     }
 
     setSyncState(false, '多次冲突，请稍后重试');

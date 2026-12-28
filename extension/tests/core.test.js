@@ -1316,6 +1316,45 @@ test('墓碑防止已删除的账号复活（双向同步最容易出的 bug）'
   assert.equal((filterTombstones(r.bySite)['example.com'] || []).length, 0, '删除应生效');
 });
 
+test('删除标记经本地读写和双端反复合并仍不可见，且不保留旧数据', () => {
+  const site = 'example.com';
+  const live = mkRemote('p1', 'a@x.com', 100);
+  const marker = makeTombstone(live, 200);
+  const reload = (bySite) => parseStoredState(JSON.parse(JSON.stringify({ bySite }))).bySite;
+  let a = reload({ [site]: [{ ...live, ...marker }] });
+  let b = { [site]: [live] };
+  for (let i = 0; i < 2; i++) {
+    b = reload(mergeProfilesByTime(b, a).bySite);
+    a = reload(mergeProfilesByTime(a, b).bySite);
+    for (const side of [a, b]) {
+      assert.deepEqual(side[site], [marker]);
+      assert.deepEqual(filterTombstones(side), {});
+    }
+  }
+  const replacement = mkRemote('p2', 'a@x.com', 300, { createdAt: 300 });
+  assert.deepEqual(upsertProfile(a[site], replacement).list, [replacement]);
+});
+
+test('同毫秒的删除优先于编辑，更新的编辑仍按原规则胜出', () => {
+  const live = mkRemote('p1', 'a@x.com', 200);
+  const deleted = makeTombstone(live, 200);
+  const merge = (a, b) => mergeProfilesByTime({ 'example.com': [a] }, { 'example.com': [b] });
+  assert.deepEqual(merge(live, deleted).bySite['example.com'], [deleted]);
+  assert.deepEqual(merge(deleted, live).bySite['example.com'], [deleted]);
+  const newer = { ...live, updatedAt: 201 };
+  assert.deepEqual(merge(deleted, newer).bySite['example.com'], [newer]);
+});
+
+test('同毫秒编辑同一条时保留云端已提交的版本，重复同步不再变化', () => {
+  const a = mkRemote('p1', '', 200, { label: 'A' });
+  const b = { ...a, label: 'B' };
+  const cloud = { 'example.com': [a] };
+  const r = mergeProfilesByTime({ 'example.com': [b] }, cloud);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.bySite, cloud);
+  assert.equal(mergeProfilesByTime(r.bySite, cloud).changed, false);
+});
+
 test('makeTombstone 带上时间戳与被删账号的标识', () => {
   const t = makeTombstone({ id: 'p1', accountEmail: 'a@x.com', site: 'example.com' }, 12345);
   assert.equal(t.deleted, true);

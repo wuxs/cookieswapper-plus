@@ -317,6 +317,14 @@
 
   function cloneProfile(profile) {
     if (!isPlainObject(profile)) return null;
+    // 删除标记只保留合并用的字段，不能在读取时变成空白账号。
+    if (profile.deleted === true) {
+      return makeTombstone({
+        id: typeof profile.id === 'string' ? profile.id : '',
+        accountEmail: isValidEmail(profile.accountEmail) ? profile.accountEmail.trim().toLowerCase() : '',
+        site: getSiteKey(profile.site)
+      }, entryTimestamp(profile));
+    }
     const cookies = Array.isArray(profile.cookies)
       ? profile.cookies.filter(isPlainObject).map(function (c) { return Object.assign({}, c); })
       : [];
@@ -613,9 +621,14 @@
           continue;
         }
 
-        const localTime = entryTimestamp(result[site][localIndex]);
-        // 远端更新才覆盖；时间相同以本地为准（避免无意义的来回写）
-        if (remoteTime > localTime) {
+        const localEntry = result[site][localIndex];
+        const localTime = entryTimestamp(localEntry);
+        // 同毫秒先保留删除。其余平局以已提交的云端版本为准，避免双方反复覆盖。
+        if (remoteTime === localTime) {
+          if (localEntry.deleted === true && remoteEntry.deleted !== true) continue;
+          if (JSON.stringify(localEntry) === JSON.stringify(remoteEntry)) continue;
+        }
+        if (remoteTime >= localTime) {
           result[site][localIndex] = JSON.parse(JSON.stringify(remoteEntry));
           changed = true;
         }
@@ -737,6 +750,11 @@
 
     if (index >= 0) {
       const previous = bucket[index];
+      // 用户重新添加已删除的账号时，删除标记没有可继承的快照字段。
+      if (previous.deleted === true) {
+        bucket[index] = profile;
+        return { list: bucket, replaced: true, replacedId: previous.id };
+      }
 
       // **纯占位账号不得覆盖已有登录态。**
       //
