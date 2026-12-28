@@ -33,6 +33,7 @@ const els = {
   syncName: document.getElementById('sync-name'),
   syncUrl: document.getElementById('sync-url'),
   syncCredential: document.getElementById('sync-credential'),
+  btnSyncTogglePassword: document.getElementById('btn-sync-toggle-password'),
   syncHint: document.getElementById('sync-hint'),
   syncToggle: document.getElementById('sync-toggle'),
   btnSyncGenerate: document.getElementById('btn-sync-generate'),
@@ -150,6 +151,7 @@ function openSettings() {
 }
 
 function closeSettings() {
+  setPasswordVisibility(false);
   els.settingsView.hidden = true;
   els.mainView.hidden = false;
   document.title = 'Cookie Swapper Plus';
@@ -635,9 +637,8 @@ async function signOutCurrentSite() {
 
 // ───────────────────────────── 云同步 ─────────────────────────────
 //
-// 云端是**纯中转**：没有注册/登录，凭据即通行证。载荷在本机加密后才上传，
-// 服务端拿不到解密能力。所以「凭据」既是空间地址也是解密密钥 ——
-// 丢失就永远打不开云端数据，UI 上必须反复说清这点。
+// 云端是**纯中转**：没有注册/登录，用户名和密码共同决定空间和密钥。
+// 载荷在本机加密后才上传，服务端拿不到解密能力 —— 忘记任一项就永远打不开云端数据。
 
 const CLOUD_HEALTH_INTERVAL_MS = 30000;
 let cloudHealthUrl = '';
@@ -687,7 +688,15 @@ async function refreshCloudHealth(baseUrl, force) {
   }
 }
 
-/** 读同步配置并渲染。**不回显凭据原文**（background 只告诉有没有）。 */
+/** 密码输入框默认只显示圆点，允许用户临时查看已输入内容。 */
+function setPasswordVisibility(visible) {
+  els.syncCredential.type = visible ? 'text' : 'password';
+  els.btnSyncTogglePassword.textContent = visible ? '隐藏' : '显示';
+  els.btnSyncTogglePassword.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+  els.btnSyncTogglePassword.setAttribute('aria-pressed', String(visible));
+}
+
+/** 读同步配置并渲染。**不回显密码原文**（background 只告诉有没有）。 */
 async function refreshSync(forceHealth) {
   try {
     const result = unwrap(await send('GET_SYNC_STATE'), '读取同步状态失败');
@@ -707,7 +716,7 @@ async function refreshSync(forceHealth) {
     } else if (!conf.url) {
       els.syncStatus.textContent = '未配置';
     } else if (!result.hasCredential) {
-      els.syncStatus.textContent = '缺凭据';
+      els.syncStatus.textContent = '缺密码';
     } else if (result.lastSync && result.lastSync.at) {
       els.syncStatus.textContent = result.lastSync.ok ? '已同步' : '同步出错';
       els.syncStatus.classList.add(result.lastSync.ok ? 'is-ok' : 'is-error');
@@ -716,10 +725,10 @@ async function refreshSync(forceHealth) {
       els.syncStatus.textContent = '待同步';
     }
 
-    // 凭据框空着时给个占位提示，说明「留空 = 不修改」
+    // 密码框空着时给个占位提示，说明「留空 = 不修改」
     els.syncCredential.placeholder = result.hasCredential
-      ? '已保存（留空表示不修改）'
-      : '粘贴另一台设备的凭据，或点下面「生成凭据」';
+      ? '已保存，留空表示不修改'
+      : '请输入同步密码';
   } catch (err) {
     els.syncStatus.textContent = '读取失败';
     els.syncStatus.classList.add('is-error');
@@ -728,31 +737,30 @@ async function refreshSync(forceHealth) {
   }
 }
 
-/** 生成一份高熵凭据填进输入框（尚未保存）。 */
+/** 生成一份高熵随机密码填进输入框（尚未保存）。 */
 function generateSyncCredential() {
   const credential = core.generateCredential();
   if (!credential) {
-    showToast('浏览器不支持 WebCrypto，无法生成凭据', 'error');
+    showToast('浏览器不支持 WebCrypto，无法生成密码', 'error');
     return;
   }
   els.syncCredential.value = credential;
-  showToast('已生成新凭据。请复制并妥善保存 —— 丢失后云端数据无法恢复', 'success');
+  setPasswordVisibility(true);
+  showToast('已生成随机密码，请复制并妥善保存 —— 丢失后云端数据无法恢复', 'success');
 }
 
-/** 复制当前输入框里的凭据（或已保存的那份）。 */
+/** 复制当前输入框里的密码（已保存的密码不回显，需要用户自己备份）。 */
 async function copySyncCredential() {
-  let credential = els.syncCredential.value.trim();
-  // 输入框空 = 用户想复制已保存的那份。background 不回显原文，
-  // 所以这里只能提醒用户自己去看/备份 —— 不为了让按钮「有反应」而假装成功。
+  const credential = els.syncCredential.value.trim();
   if (!credential) {
-    showToast('输入框为空。已保存的凭据不会回显，请用你备份的那份', 'error');
+    showToast('输入框为空。已保存的密码不会回显，请使用你备份的密码', 'error');
     return;
   }
   const ok = await writeClipboard(credential);
-  showToast(ok ? '已复制凭据，请妥善保存' : '复制失败：浏览器拒绝写入剪贴板', ok ? 'success' : 'error');
+  showToast(ok ? '已复制密码，请妥善保存' : '复制失败：浏览器拒绝写入剪贴板', ok ? 'success' : 'error');
 }
 
-/** 保存设置页的全部改动：显示方式 + 同步地址/开关 + 可选的新凭据。 */
+/** 保存设置页的全部改动：显示方式 + 同步地址/开关 + 可选的密码。 */
 async function saveSettings() {
   els.btnSettingsSave.disabled = true;
   try {
@@ -762,7 +770,7 @@ async function saveSettings() {
 
     const name = els.syncName.value.trim();
     if (!name) {
-      throw new Error('请填写空间名称');
+      throw new Error('请填写用户名');
     }
     await unwrap(await send('SET_SYNC_CONFIG', {
       name: name,
@@ -772,10 +780,11 @@ async function saveSettings() {
 
     const credential = els.syncCredential.value.trim();
     if (credential) {
-      const saved = unwrap(await send('SET_SYNC_CREDENTIAL', { credential: credential }), '保存凭据失败');
+      const saved = unwrap(await send('SET_SYNC_CREDENTIAL', { credential: credential }), '保存密码失败');
       // 保存后立刻清空输入框：不让密钥停留在 DOM 里，也避免它被误复制到别处
       els.syncCredential.value = '';
-      showToast('设置已保存（空间 ' + String(saved.spaceId).slice(0, 8) + '…）', 'success');
+      setPasswordVisibility(false);
+      showToast('设置已保存（同步空间 ' + String(saved.spaceId).slice(0, 8) + '…）', 'success');
     } else {
       showToast('设置已保存', 'success');
     }
@@ -789,13 +798,14 @@ async function saveSettings() {
   }
 }
 
-/** 清除凭据（同时关掉同步开关）。 */
+/** 清除本机保存的同步密码（同时关掉同步开关）。 */
 async function clearSyncCredential() {
   els.btnSyncClear.disabled = true;
   try {
-    unwrap(await send('SET_SYNC_CREDENTIAL', { credential: '' }), '清除凭据失败');
+    unwrap(await send('SET_SYNC_CREDENTIAL', { credential: '' }), '清除密码失败');
     els.syncCredential.value = '';
-    showToast('已清除本机凭据。云端数据仍在，但需要相同的名称和凭据才能再打开', 'success');
+    setPasswordVisibility(false);
+    showToast('已清除本机密码。云端数据仍在，但需要相同的用户名和密码才能再打开', 'success');
     await refreshSync();
   } catch (err) {
     showToast(err.message, 'error');
@@ -927,6 +937,9 @@ els.btnImport.addEventListener('click', function () { els.importFile.click(); })
 els.importFile.addEventListener('change', function () {
   const file = els.importFile.files && els.importFile.files[0];
   if (file) importProfiles(file);
+});
+els.btnSyncTogglePassword.addEventListener('click', function () {
+  setPasswordVisibility(els.syncCredential.type === 'password');
 });
 els.btnSyncGenerate.addEventListener('click', generateSyncCredential);
 els.btnSyncCopy.addEventListener('click', copySyncCredential);

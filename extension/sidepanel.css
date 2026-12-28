@@ -720,7 +720,50 @@ html.popup-mode body { overflow-y: auto; }
 .sync-status.is-error { color: var(--danger); }
 
 .sync-card .field-label { margin-top: 10px; }
-.sync-card .field-label:first-of-type { margin-top: 0; }
+.sync-card .field-label:first-child { margin-top: 0; }
+
+.sync-credentials {
+  display: grid;
+  gap: 10px;
+}
+
+.sync-credentials .field-label { margin-top: 0; }
+
+.password-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.password-field .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.password-toggle {
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  color: var(--text);
+  border-color: var(--primary);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.sync-credentials .save-hint { margin-top: 0; }
+.sync-credentials .sync-actions { margin-top: 0; }
 
 .sync-actions {
   display: flex;

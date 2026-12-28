@@ -13,10 +13,10 @@ const core = globalThis.CookieSwapperCore;
 
 const STATE_KEY = 'cws_state';
 
-// 同步凭据单独存一个键，**不放 settings 里**。
+// 同步密码单独存一个键，**不放 settings 里**。
 //
 // 原因：settings 会被导出进 JSON 文件（见 buildExportPayload 与导出流程），
-// 而凭据等于解密密钥 —— 让它跟着导出文件走，等于把「账号被盗」这件事
+// 而密码参与解密密钥的派生 —— 让它跟着导出文件走，等于把「账号被盗」这件事
 // 顺便分享给了任何拿到导出文件的人。
 const SYNC_CRED_KEY = 'cws_sync_cred';
 
@@ -599,15 +599,15 @@ async function handleSetUiMode(message) {
 
 // ───────────────────────────── 同步 ─────────────────────────────
 //
-// 云端是**纯中转**：没有注册/登录/用户表，空间 ID 由凭据哈希得出，
-// 知道凭据就能同步、不知道就不行。载荷在本机加密后才上传，
+// 云端是**纯中转**：没有注册/登录/用户表，空间 ID 由用户名和密码共同派生，
+// 两者匹配就能同步。载荷在本机加密后才上传，
 // **服务端拿不到解密能力**。
 //
 // 冲突合并只能在客户端做 —— 服务端看不到载荷里的 updatedAt，
 // 它只提供乐观锁（版本不符返回 409）。所以流程是：
 //   拉取 → 解密 → 按 updatedAt 合并 → 上传；409 就重跑一轮。
 
-/** 读同步凭据。没有则返回空串。 */
+/** 读同步密码。没有则返回空串。 */
 async function readSyncCredential() {
   const bag = await chrome.storage.local.get(SYNC_CRED_KEY);
   const value = bag ? bag[SYNC_CRED_KEY] : null;
@@ -648,11 +648,11 @@ function syncEndpoint(baseUrl, spaceId) {
  */
 async function runSync() {
   const credential = await readSyncCredential();
-  if (!credential) return { ok: false, error: '还没有同步凭据' };
+  if (!credential) return { ok: false, error: '还没有填写同步密码' };
 
   const before = await readState();
   const name = before.settings.sync.name;
-  if (!core.normalizeSyncName(name)) return { ok: false, error: '还没有配置空间名称' };
+  if (!core.normalizeSyncName(name)) return { ok: false, error: '还没有配置用户名' };
 
   const spaceId = await core.deriveSpaceId(name, credential);
   if (!spaceId) return { ok: false, error: '无法派生空间 ID（浏览器不支持 WebCrypto？）' };
@@ -683,8 +683,8 @@ async function runSync() {
         ? {}
         : await decodeRemote(name, credential, remote.ciphertext);
       if (remoteBySite === null) {
-        setSyncState(false, '解密失败：空间名称或凭据与云端数据不匹配');
-        return { ok: false, error: '解密失败：空间名称或凭据与云端数据不匹配' };
+        setSyncState(false, '解密失败：用户名或密码与云端数据不匹配');
+        return { ok: false, error: '解密失败：用户名或密码与云端数据不匹配' };
       }
 
       // 在同一次排队操作里读取最新数据并合并，避免覆盖拉取或解密期间的本地删除。
@@ -793,7 +793,7 @@ async function autoSyncIfEnabled() {
   await runSync();
 }
 
-/** 同步配置（URL / 开关）。凭据单独走 SET_SYNC_CREDENTIAL。 */
+/** 同步配置（URL / 开关）中的用户名。密码单独走 SET_SYNC_CREDENTIAL。 */
 async function handleSetSyncConfig(message) {
   const patch = {};
   if (typeof message.enabled === 'boolean') patch.enabled = message.enabled;
@@ -808,7 +808,7 @@ async function handleSetSyncConfig(message) {
     settings = state.settings;
   });
 
-  // 名称参与空间派生：名称改了之后刷新展示用 spaceId（有凭据时才谈得上）
+  // 用户名参与空间派生：用户名改了之后刷新展示用 spaceId（有密码时才谈得上）
   if (typeof patch.name === 'string') {
     const credential = await readSyncCredential();
     if (credential) {
@@ -827,10 +827,10 @@ async function handleSetSyncConfig(message) {
 }
 
 /**
- * 设置或清除同步凭据。
+ * 设置或清除同步密码。
  *
- * 传空串 = 清除（同时关掉同步开关，避免留下「开着但没凭据」的怪状态）。
- * 换凭据会指向另一个空间 —— 这是有意的，UI 上要让用户确认。
+ * 传空串 = 清除（同时关掉同步开关，避免留下「开着但没密码」的怪状态）。
+ * 换密码会指向另一个空间 —— 这是有意的，UI 上要让用户确认。
  */
 async function handleSetSyncCredential(message) {
   const credential = typeof message.credential === 'string' ? message.credential.trim() : '';
@@ -862,7 +862,7 @@ async function handleSyncNow() {
   return await runSync();
 }
 
-/** 只探测服务存活，不读取凭据或传输会话数据。 */
+/** 只探测服务存活，不读取同步密码或传输会话数据。 */
 async function handleCheckCloudHealth() {
   const state = await readState();
   const url = state.settings.sync.url.trim().replace(/\/+$/, '');
@@ -893,7 +893,7 @@ async function handleCheckCloudHealth() {
   }
 }
 
-/** 读同步配置给 UI（**不含凭据原文**，只告诉有没有）。 */
+/** 读同步配置给 UI（**不含密码原文**，只告诉有没有）。 */
 async function handleGetSyncState() {
   const state = await readState();
   const credential = await readSyncCredential();

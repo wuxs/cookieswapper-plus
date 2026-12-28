@@ -70,6 +70,37 @@ async function main() {
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await sleep(400);
 
+  await panel.click('#btn-open-settings');
+  await panel.locator('#settings-view').waitFor({ state: 'visible' });
+  const credentialsUi = await panel.evaluate(() => {
+    const username = document.getElementById('sync-name');
+    const password = document.getElementById('sync-credential');
+    return {
+      usernameLabel: document.querySelector('label[for="sync-name"]').textContent.trim(),
+      passwordLabel: document.querySelector('label[for="sync-credential"]').textContent.trim(),
+      passwordType: password.type,
+      grouped: username.closest('.sync-credentials') !== null &&
+        username.closest('.sync-credentials') === password.closest('.sync-credentials'),
+      usernameBeforePassword: Boolean(username.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING),
+      urlSeparate: document.getElementById('sync-url').closest('.sync-credentials') === null
+    };
+  });
+  check('同步设置把用户名和密码放在同一组，且密码默认隐藏',
+    credentialsUi.usernameLabel === '用户名' && credentialsUi.passwordLabel === '密码' &&
+    credentialsUi.passwordType === 'password' && credentialsUi.grouped &&
+    credentialsUi.usernameBeforePassword && credentialsUi.urlSeparate, JSON.stringify(credentialsUi));
+  await panel.fill('#sync-credential', 'demo-pass');
+  const hiddenValue = await panel.evaluate(() => document.getElementById('sync-credential').type);
+  await panel.click('#btn-sync-toggle-password');
+  const shownValue = await panel.evaluate(() => document.getElementById('sync-credential').type);
+  await panel.click('#btn-sync-toggle-password');
+  const hiddenAgain = await panel.evaluate(() => document.getElementById('sync-credential').type);
+  check('密码显示/隐藏按钮只切换输入框类型，不改变输入内容',
+    hiddenValue === 'password' && shownValue === 'text' && hiddenAgain === 'password', `${hiddenValue}/${shownValue}/${hiddenAgain}`);
+  await panel.fill('#sync-credential', '');
+  await panel.click('#btn-settings-back');
+  await panel.locator('#main-view').waitFor({ state: 'visible' });
+
   // 使用本地 HTTP 服务走真实的 UI → 消息 → worker → 网络探测链路。
   let healthStatus = 200;
   let healthBody = 'ok';
@@ -90,9 +121,9 @@ async function main() {
     await refreshSync(true);
   }, healthUrl);
   await panel.locator('#cloud-status.is-ok').waitFor();
-  check('没有凭据、未启用同步时仍能独立探测云端可用', await panel.evaluate(() =>
+  check('没有密码、未启用同步时仍能独立探测云端可用', await panel.evaluate(() =>
     document.getElementById('cloud-status-text').textContent === '云端可用' &&
-    document.getElementById('sync-status').textContent === '缺凭据'));
+    document.getElementById('sync-status').textContent === '缺密码'));
 
   healthStatus = 503;
   await panel.evaluate(() => refreshSync(true));

@@ -365,7 +365,7 @@
     return out;
   }
 
-  /** 同步空间名称的规范化：去空白、小写、限长。名称与凭据共同决定空间和密钥。 */
+  /** 同步用户名的规范化：去空白、小写、限长。用户名与密码共同决定空间和密钥。 */
   function normalizeSyncName(value) {
     if (typeof value !== 'string') return '';
     return value.trim().toLowerCase().slice(0, 64);
@@ -405,26 +405,26 @@
   // ───────────────── 端到端加密同步 ─────────────────
   //
   // 模型：云端是**纯中转**，没有注册/登录/用户表。
-  // 凭据由客户端生成或自定义，知道它就能同步、不知道就不能。
+  // 用户名和密码由用户设置，知道两者才能同步、不知道就不能。
   //
-  //   名称 + 凭据 ──SHA-256──────► spaceId   发给服务端当分区键；原文不出本机
-  //              └─PBKDF2(200k)─► AES-GCM 密钥   只在本机内存，永不上传
+  //   name（用户名）+ credential（密码） ──SHA-256──────► spaceId   发给服务端当分区键；原文不出本机
+  //                                      └─PBKDF2(200k)─► AES-GCM 密钥   只在本机内存，永不上传
   //
-  // 名称也会进入派生输入：只有「名称 + 凭据」都对得上，才能得到同一个 spaceId
-  // 并解出同一份密文。服务端仍然只看到不透明的 spaceId，不知道名称是什么。
+  // 用户名也会进入派生输入：只有「用户名 + 密码」都对得上，才能得到同一个 spaceId
+  // 并解出同一份密文。服务端仍然只看到不透明的 spaceId，不知道用户名是什么。
   //
   // 所以服务端拿到的只有：一个不可反推的 ID、版本号、密文长度。
   // cookie 值、邮箱、有几个账号 —— 服务端一概看不到。
   //
-  // **代价**：凭据丢失 = 数据永久打不开（密钥不可恢复）。这是端到端
-  // 加密的必然结果，UI 上必须提醒用户备份凭据。
+  // **代价**：忘记用户名或密码 = 数据永久打不开（密钥不可恢复）。这是端到端
+  // 加密的必然结果，UI 上必须提醒用户保管好。
 
-  /** PBKDF2 的固定盐。盐的作用是防彩虹表；输入本身已混合名称与凭据，
-   *  固定盐保证「同一名称 + 同一凭据」在多台设备上派生出同一把密钥。 */
+  /** PBKDF2 的固定盐。盐的作用是防彩虹表；输入本身已混合用户名与密码，
+   *  固定盐保证「同一用户名 + 同一密码」在多台设备上派生出同一把密钥。 */
   const SYNC_SALT = 'cookieswapper-sync-v2';
   const SYNC_PBKDF2_ITERATIONS = 200000;
 
-  /** 名称 + 凭据 -> 派生输入。用 JSON 数组拼接，避免分隔符歧义。 */
+  /** 用户名 + 密码 -> 派生输入。用 JSON 数组拼接，避免分隔符歧义。 */
   function syncScopeSecret(name, credential) {
     const normalizedName = normalizeSyncName(name);
     if (!normalizedName) return '';
@@ -468,7 +468,7 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
-  /** 名称 + 凭据 -> 空间 ID（发给服务端的那个）。SHA-256 十六进制，不可反推。 */
+  /** 用户名 + 密码 -> 空间 ID（发给服务端的那个）。SHA-256 十六进制，不可反推。 */
   async function deriveSpaceId(name, credential) {
     const secret = syncScopeSecret(name, credential);
     if (!secret) return '';
@@ -477,7 +477,7 @@
     return bytesToHex(new Uint8Array(digest));
   }
 
-  /** 名称 + 凭据 -> AES-GCM-256 密钥。**只在本机内存里用，绝不上传。** */
+  /** 用户名 + 密码 -> AES-GCM-256 密钥。**只在本机内存里用，绝不上传。** */
   async function deriveKey(name, credential) {
     const secret = syncScopeSecret(name, credential);
     if (!secret) return null;
@@ -513,7 +513,7 @@
   }
 
   /**
-   * 解密。凭据不对、密文被篡改、格式损坏都会返回 null ——
+   * 解密。用户名或密码不对、密文被篡改、格式损坏都会返回 null ——
    * **不抛异常**，让调用方能从容处理「另一台设备用了不同凭据」这种情况。
    */
   async function decryptPayload(name, credential, packedBase64) {

@@ -116,25 +116,34 @@
           </div>
 
           <div id="sync-form">
-            <label class="field-label" for="sync-name">空间名称 / 用户名</label>
-            <input id="sync-name" class="text-input" type="text" maxlength="64" placeholder="例如：default、work">
-            <p class="save-hint">名称与凭据共同决定空间和密钥；名称不同会进入互不可见的空间，服务端看不到名称。</p>
+            <div class="sync-credentials">
+              <div class="sync-field">
+                <label class="field-label" for="sync-name">用户名</label>
+                <input id="sync-name" class="text-input" type="text" maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="输入用户名">
+              </div>
+
+              <div class="sync-field">
+                <label class="field-label" for="sync-credential">密码</label>
+                <div class="password-field">
+                  <input id="sync-credential" class="text-input" type="password" autocomplete="off" placeholder="输入同步密码">
+                  <button id="btn-sync-toggle-password" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+                </div>
+              </div>
+
+              <p class="save-hint" id="sync-hint">
+                使用<strong>用户名 + 密码</strong>在本机派生加密密钥，两者<strong>不会上传</strong>；
+                <strong>忘记后云端数据将无法恢复</strong>，请妥善保管。
+              </p>
+
+              <div class="sync-actions">
+                <button id="btn-sync-generate" class="btn btn-ghost btn-small" type="button">生成随机密码</button>
+                <button id="btn-sync-copy" class="btn btn-ghost btn-small" type="button">复制密码</button>
+                <button id="btn-sync-clear" class="btn btn-danger-ghost btn-small" type="button">清除密码</button>
+              </div>
+            </div>
 
             <label class="field-label" for="sync-url">中转服务器地址</label>
             <input id="sync-url" class="text-input" type="url" placeholder="例如：https://sync.example.com">
-
-            <label class="field-label" for="sync-credential">同步凭据</label>
-            <input id="sync-credential" class="text-input" type="text" placeholder="留空表示不修改已保存的凭据">
-            <p class="save-hint" id="sync-hint">
-              凭据由本机生成，<strong>不会上传</strong>；它同时是解密密钥，
-              <strong>丢失后云端数据将无法恢复</strong>，请自行备份。
-            </p>
-
-            <div class="sync-actions">
-              <button id="btn-sync-generate" class="btn btn-ghost btn-small" type="button">生成凭据</button>
-              <button id="btn-sync-copy" class="btn btn-ghost btn-small" type="button">复制凭据</button>
-              <button id="btn-sync-clear" class="btn btn-danger-ghost btn-small" type="button">清除凭据</button>
-            </div>
 
             <label class="switch-row" id="sync-enable-row">
               <input id="sync-toggle" type="checkbox" role="switch" aria-label="启用云同步">
