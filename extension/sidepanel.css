@@ -808,6 +808,33 @@ html.popup-mode body { overflow-y: auto; }
   background: #eff6ff;
 }
 .keep-options .is-error, .visit-info .is-error { color: var(--danger); }
+.keep-target, .keep-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.keep-target, #keep-editor { width: 100%; min-width: 0; }
+#keep-path {
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.keep-link {
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.keep-link:hover { text-decoration: underline; }
+.keep-link:disabled { opacity: 0.55; cursor: wait; }
+.keep-editor-head label { margin-right: auto; }
+#keep-address { margin-top: 2px; font-size: 12px; }
+#keep-address[aria-invalid=true] { border-color: var(--danger); }
 .manage-link {
   display: inline-flex;
   align-items: center;

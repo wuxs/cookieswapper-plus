@@ -48,7 +48,7 @@ test('默认无保活任务，只能对当前普通标签页的精确来源开�
   assert.equal(calls.length + alarms.size, 0);
 });
 
-test('保活单独存储，按时只访问首页，变更间隔会替换任务，关闭后忽略迟到的闹钟', async () => {
+test('保活单独存储，默认访问首页，变更间隔会替换任务，关闭后忽略迟到的闹钟', async () => {
   const { worker, stored, calls, alarms } = await boot();
   await worker.handleSetKeepAlive(rule);
   assert.equal(calls.length, 0);
@@ -72,6 +72,54 @@ test('保活单独存储，按时只访问首页，变更间隔会替换任务�
   await worker.visitOnAlarm(updated);
   assert.equal(calls.length, 1);
   assert.deepEqual(stored.cws_keep_alive, {});
+});
+
+test('当前页只提取路径，跨标签页、无痕页和非本站页面不能取用', async () => {
+  const { worker, tab } = await boot();
+  const result = await worker.handleGetKeepAlivePage(rule);
+  assert.equal(result.path, '/edit');
+  assert.equal(result.omitted, true);
+  assert.equal(JSON.stringify(result).includes('private'), false);
+  assert.equal((await worker.handleGetKeepAlivePage({ ...rule, tabId: 9 })).ok, false);
+  assert.equal((await worker.handleGetKeepAlivePage({ ...rule, origin: 'https://other.test' })).ok, false);
+  tab.incognito = true;
+  assert.equal((await worker.handleGetKeepAlivePage(rule)).ok, false);
+});
+
+test('自定义地址只更新本机任务，修改间隔与重启后仍访问同一个地址', async () => {
+  const { worker, stored, alarms, calls } = await boot();
+  const address = origin + '/account?view=all';
+  await worker.handleSetKeepAlive({ ...rule, address });
+  const alarm = [...alarms.values()][0];
+  assert.equal(alarms.size, 1);
+  assert.equal(calls.length, 0);
+  assert.equal(alarm.name.includes('/account'), false);
+  assert.equal(stored.cws_keep_alive[origin].visitPath, '/account?view=all');
+  const bad = await worker.handleSetKeepAlive({ ...rule, address: 'https://other.example.com/' });
+  assert.equal(bad.ok, false);
+  assert.equal(alarms.get(alarm.name), alarm);
+  await worker.handleSetKeepAlive({ ...rule, minutes: 30 });
+  const next = await boot(stored);
+  await next.worker.visitOnAlarm(next.alarms.get(alarm.name));
+  assert.equal(next.calls[0].url, address);
+  assert.equal(next.calls[0].options.redirect, 'manual');
+  assert.equal(stored.cws_keep_alive[origin].status, 'ok');
+  const home = await next.worker.handleSetKeepAlive({ ...rule, address: '/' });
+  assert.equal(home.rule.visitPath, '/');
+  assert.equal(home.rule.status, '');
+  assert.equal(home.rule.lastAt, 0);
+});
+
+test('旧页面响应不能覆盖新地址的保活结果', async () => {
+  const { worker, stored, alarms } = await boot();
+  await worker.handleSetKeepAlive(rule);
+  worker.fetch = async () => {
+    await worker.handleSetKeepAlive({ ...rule, address: '/new' });
+    return { ok: true };
+  };
+  await worker.visitOnAlarm([...alarms.values()][0]);
+  assert.equal(stored.cws_keep_alive[origin].visitPath, '/new');
+  assert.equal(stored.cws_keep_alive[origin].lastAt, 0);
 });
 
 test('worker 唤醒不延后已有任务，恢复丢失的任务且不影响其他闹钟', async () => {

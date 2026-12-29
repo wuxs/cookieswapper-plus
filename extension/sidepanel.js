@@ -21,6 +21,14 @@ const els = {
   keepOptions: document.getElementById('keep-options'),
   keepMinutes: document.getElementById('keep-minutes'),
   keepResult: document.getElementById('keep-result'),
+  keepPath: document.getElementById('keep-path'),
+  keepEdit: document.getElementById('keep-edit'),
+  keepEditor: document.getElementById('keep-editor'),
+  keepAddress: document.getElementById('keep-address'),
+  keepCurrent: document.getElementById('keep-current'),
+  keepHome: document.getElementById('keep-home'),
+  keepCancel: document.getElementById('keep-cancel'),
+  keepHint: document.getElementById('keep-hint'),
   btnOpenSettings: document.getElementById('btn-open-settings'),
   btnSettingsBack: document.getElementById('btn-settings-back'),
   btnSettingsSave: document.getElementById('btn-settings-save'),
@@ -67,6 +75,7 @@ let currentSite = '';
 let currentOrigin = '';
 let currentTabId = null;
 let keepPending = false;
+let savedVisitPath = '/';
 let refreshRequest = 0;
 /** 当前浏览器登录态匹配到的已保存会话（{ profileId, label }），没有则为 null。 */
 let currentMatch = null;
@@ -123,36 +132,81 @@ function visitLabel(rule) {
   return (today ? time : core.formatTimestamp(rule.lastAt)) + ' · ' + labels[rule.status];
 }
 
+// 仅在编辑时展示完整查询参数。
+function visitPathLabel(path = '/') {
+  return path.replace(/\?.*$/, '?…');
+}
+
+function keepAddressHint(text, error) {
+  els.keepHint.textContent = text || '只选本站只读页面，请勿填写密码或令牌。';
+  els.keepHint.classList.toggle('is-error', Boolean(error));
+  els.keepAddress.setAttribute('aria-invalid', String(Boolean(error)));
+}
+
+function editKeepAddress(open) {
+  els.keepEditor.hidden = !open;
+  els.keepEdit.parentElement.hidden = open;
+  els.keepEdit.setAttribute('aria-expanded', String(open));
+  els.keepAddress.value = open ? savedVisitPath : '';
+  keepAddressHint();
+  if (open) els.keepAddress.select();
+}
+
+async function useCurrentPage() {
+  const origin = currentOrigin;
+  const tabId = currentTabId;
+  try {
+    const page = unwrap(await send('GET_KEEP_ALIVE_PAGE', { origin, tabId }), '读取当前页面失败');
+    if (tabId !== currentTabId || origin !== currentOrigin || els.keepEditor.hidden) return;
+    els.keepAddress.value = page.path;
+    keepAddressHint(page.omitted ? '只填入了路径，已略过查询参数和 # 片段。' : '');
+    els.keepAddress.focus();
+  } catch (err) {
+    keepAddressHint(err.message, true);
+  }
+}
+
 function renderKeepAlive(rule) {
+  const path = rule?.visitPath || '/';
+  if (!rule || savedVisitPath !== path) editKeepAddress(false);
+  savedVisitPath = path;
+  els.keepPath.textContent = path === '/' ? '首页 /' : visitPathLabel(path);
+  els.keepPath.title = currentOrigin + visitPathLabel(path);
   els.keepToggle.disabled = !currentOrigin || keepPending;
   els.keepToggle.checked = Boolean(rule);
   els.keepOptions.hidden = !rule;
-  els.keepMinutes.disabled = keepPending;
+  els.keepEdit.disabled = els.keepMinutes.disabled = keepPending;
   els.keepMinutes.value = String(rule ? rule.minutes : 60);
   els.keepResult.textContent = rule ? visitLabel(rule) : '';
   els.keepResult.classList.toggle('is-error', Boolean(rule && rule.status === 'error'));
-  els.keepResult.title = '仅表示首页访问结果，登录是否续期由网站决定';
+  els.keepResult.title = '仅表示页面访问结果，登录是否续期由网站决定';
 }
 
-async function changeKeepAlive() {
+async function changeKeepAlive(address) {
   const origin = currentOrigin;
   const tabId = currentTabId;
   const enabled = els.keepToggle.checked;
   const minutes = Number(els.keepMinutes.value);
   keepPending = true;
-  els.keepToggle.disabled = els.keepMinutes.disabled = true;
+  els.keepEdit.disabled = els.keepToggle.disabled = els.keepMinutes.disabled = true;
+  for (const field of els.keepEditor.elements) field.disabled = true;
   try {
-    unwrap(await send('SET_KEEP_ALIVE', { origin, tabId, enabled, minutes }), '无法保存保活设置');
-    showToast(enabled ? '已开启保活，每 ' + minutes + ' 分钟访问 ' + origin + '/' : '已关闭页面保活', 'success');
+    const result = unwrap(await send('SET_KEEP_ALIVE', { origin, tabId, enabled, minutes, address }), '无法保存保活设置');
+    if (tabId !== currentTabId || origin !== currentOrigin) return;
+    if (address !== undefined) editKeepAddress(false);
+    showToast(enabled ? '每 ' + minutes + ' 分钟访问 ' + origin + visitPathLabel(result.rule.visitPath) : '已关闭页面保活', 'success');
   } catch (err) {
-    showToast(err.message, 'error');
+    if (address !== undefined && !els.keepEditor.hidden) keepAddressHint(err.message, true);
+    else showToast(err.message, 'error');
   } finally {
+    for (const field of els.keepEditor.elements) field.disabled = false;
     keepPending = false;
     await refresh();
   }
 }
 
 function renderSite(state) {
+  if (currentTabId !== state.tabId || currentOrigin !== state.origin) editKeepAddress(false);
   currentOrigin = state.origin || '';
   currentTabId = state.tabId;
   renderKeepAlive(state.keepAlive);
@@ -968,8 +1022,27 @@ async function importProfiles(file) {
 for (const minutes of core.KEEP_ALIVE_MINUTES) {
   els.keepMinutes.add(new Option(String(minutes), String(minutes)));
 }
-els.keepToggle.addEventListener('change', changeKeepAlive);
-els.keepMinutes.addEventListener('change', changeKeepAlive);
+els.keepToggle.addEventListener('change', function () { changeKeepAlive(); });
+els.keepMinutes.addEventListener('change', function () { changeKeepAlive(); });
+els.keepEdit.addEventListener('click', function () { editKeepAddress(true); });
+els.keepCurrent.addEventListener('click', useCurrentPage);
+els.keepHome.addEventListener('click', function () {
+  els.keepAddress.value = '/';
+  keepAddressHint();
+  els.keepAddress.focus();
+});
+els.keepCancel.addEventListener('click', function () { editKeepAddress(false); });
+els.keepAddress.addEventListener('input', function () { keepAddressHint(); });
+els.keepEditor.addEventListener('submit', function (event) {
+  event.preventDefault();
+  const address = core.parseKeepAliveAddress(currentOrigin, els.keepAddress.value);
+  if (!address.ok) {
+    keepAddressHint(address.error, true);
+    els.keepAddress.focus();
+    return;
+  }
+  changeKeepAlive(address.path);
+});
 
 els.btnSave.addEventListener('click', function () { handleSaveButton('keep'); });
 els.btnSaveExit.addEventListener('click', function () { handleSaveButton('exit'); });

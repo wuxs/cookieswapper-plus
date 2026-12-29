@@ -30,17 +30,35 @@
         <section class="panel-surface site-card">
           <div class="section-heading">
             <h2>当前站点</h2>
-            <label class="switch-row keep-switch" title="定时访问当前域名首页，仅作用于浏览器当前账号">
+            <label class="switch-row keep-switch" title="定时访问本站指定页面，仅作用于浏览器当前账号">
               <input id="keep-toggle" type="checkbox" role="switch" aria-label="页面保活" aria-describedby="keep-description" disabled>
               <span class="switch-title">页面保活</span>
             </label>
           </div>
           <div class="site-key" id="site-key">—</div>
           <div id="site-host" class="site-host">正在读取当前标签页…</div>
-          <span id="keep-description" class="sr-only">在本机定时访问当前域名首页，只使用浏览器当前登录状态。</span>
+          <span id="keep-description" class="sr-only">在本机定时访问本站指定页面，默认访问首页，只使用浏览器当前登录状态。</span>
           <div id="keep-options" class="keep-options" hidden>
-            <label>每 <select id="keep-minutes" aria-label="保活间隔（分钟）"></select> 分钟访问首页</label>
+            <label>每 <select id="keep-minutes" aria-label="保活间隔（分钟）"></select> 分钟访问一次</label>
             <span id="keep-result" aria-live="polite"></span>
+            <div class="keep-target">
+              <span>保活地址</span>
+              <span id="keep-path" dir="ltr"></span>
+              <button class="keep-link" id="keep-edit" type="button" aria-label="修改保活地址" aria-controls="keep-editor" aria-expanded="false">修改</button>
+            </div>
+            <form id="keep-editor" hidden>
+              <div class="keep-editor-head">
+                <label for="keep-address">保活地址</label>
+                <button class="keep-link" id="keep-current" type="button">使用当前页</button>
+                <button class="keep-link" id="keep-home" type="button">恢复首页</button>
+              </div>
+              <input class="text-input" id="keep-address" type="text" dir="ltr" placeholder="/account 或本站完整网址" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="keep-hint">
+              <p class="save-hint" id="keep-hint" role="status"></p>
+              <div class="save-form-actions">
+                <button class="btn btn-ghost btn-small" id="keep-cancel" type="button">取消</button>
+                <button class="btn btn-primary btn-small" id="keep-save" type="submit">保存地址</button>
+              </div>
+            </form>
           </div>
 
           <div class="action-grid">

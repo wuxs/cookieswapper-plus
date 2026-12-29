@@ -14,7 +14,7 @@
   const MAX_LABEL_LENGTH = 60;
   const KEEP_ALIVE_MINUTES = Object.freeze([15, 30, 60, 120]);
 
-  // 只访问用户选中的来源首页，不保留路径、查询参数、片段或 URL 中的凭据。
+  // 开关以完整来源为单位，默认只访问首页。
   function keepAliveOrigin(input) {
     if (typeof input !== 'string' || !/^https?:\/\//i.test(input)) return '';
     try {
@@ -25,14 +25,40 @@
     }
   }
 
+  /** 仅接受站内绝对路径或同源网址。持久化前和恢复任务时使用同一套规则。 */
+  function parseKeepAliveAddress(origin, input) {
+    const text = typeof input === 'string' ? input.trim() : '';
+    const invalid = { ok: false, error: '请输入以 / 开头的站内路径或当前站点的完整网址' };
+    if (!origin || keepAliveOrigin(origin) !== origin || !/^(?:\/(?!\/)|https?:\/\/)/i.test(text)) return invalid;
+    if (/[\\\u0000-\u001f\u007f]/.test(text)) return invalid;
+    let url;
+    try {
+      url = new URL(text, origin);
+    } catch (err) {
+      return invalid;
+    }
+    if (url.origin !== origin) return { ok: false, error: '请使用与当前页面协议、域名和端口相同的地址' };
+    if (url.pathname.startsWith('//') || url.username || url.password) return invalid;
+    if (url.hash) return { ok: false, error: '后台请求不执行页面脚本，请填写不含 # 片段的地址' };
+    for (const key of url.searchParams.keys()) {
+      if (/^(?:.*[_-])?(?:token|password|passwd|secret|session|sessionid|sid|auth|signature|api[_-]?key)$/i.test(key)) {
+        return { ok: false, error: '请移除地址中的登录凭据或敏感参数' };
+      }
+    }
+    return { ok: true, path: url.pathname + url.search };
+  }
+
   function sanitizeKeepAlive(raw) {
     const sites = {};
     if (!isPlainObject(raw)) return sites;
     for (const [origin, rule] of Object.entries(raw)) {
       if (!origin || keepAliveOrigin(origin) !== origin || !isPlainObject(rule)) continue;
       if (!KEEP_ALIVE_MINUTES.includes(rule.minutes)) continue;
+      const address = parseKeepAliveAddress(origin, rule.visitPath === undefined ? '/' : rule.visitPath);
+      if (!address.ok) continue;
       sites[origin] = {
         minutes: rule.minutes,
+        visitPath: address.path,
         lastAt: Number.isFinite(rule.lastAt) ? rule.lastAt : 0,
         status: ['ok', 'redirect', 'error'].includes(rule.status) ? rule.status : ''
       };
@@ -1434,6 +1460,7 @@
     MAX_LABEL_LENGTH: MAX_LABEL_LENGTH,
     KEEP_ALIVE_MINUTES: KEEP_ALIVE_MINUTES,
     keepAliveOrigin: keepAliveOrigin,
+    parseKeepAliveAddress: parseKeepAliveAddress,
     sanitizeKeepAlive: sanitizeKeepAlive,
     summarizeSites: summarizeSites,
     DANGEROUS_KEYS: DANGEROUS_KEYS,

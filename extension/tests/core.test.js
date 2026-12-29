@@ -1553,7 +1553,7 @@ test('matchCurrentProfile：共享的 csrf 类 cookie 不能掩盖会话 cookie 
   assert.equal(match, null);
 });
 
-test('保活只保留精确来源，忽略路径、查询、片段，拒绝带凭据和非网页地址', () => {
+test('保活按精确来源分组，旧版规则升级后继续访问首页', () => {
   assert.equal(core.keepAliveOrigin('https://App.example.com:8443/report?date=now#chart'), 'https://app.example.com:8443');
   assert.equal(core.keepAliveOrigin('http://localhost:7070/'), 'http://localhost:7070');
   for (const url of ['chrome://newtab', 'about:blank', 'example.com', 'https://a:b@x.test', null]) {
@@ -1565,7 +1565,29 @@ test('保活只保留精确来源，忽略路径、查询、片段，拒绝带�
     'https://other.test': { minutes: 0 },
     'file:///': { minutes: 60 },
     '': { minutes: 60 }
-  }), { 'https://example.com': { minutes: 60, lastAt: 0, status: '' } });
+  }), { 'https://example.com': { minutes: 60, visitPath: '/', lastAt: 0, status: '' } });
+});
+
+test('自定义保活地址接受站内路径和同源网址，保留普通查询参数', () => {
+  const origin = 'https://app.example.com';
+  for (const input of ['/account?view=all', 'https://APP.example.com:443/account?view=all', ' /reports/../account?view=all ']) {
+    assert.deepEqual(core.parseKeepAliveAddress(origin, input), { ok: true, path: '/account?view=all' });
+  }
+  assert.equal(core.parseKeepAliveAddress(origin, '/').path, '/');
+  assert.equal(core.parseKeepAliveAddress(origin, '/中文').path, '/%E4%B8%AD%E6%96%87');
+});
+
+test('保存与恢复保活任务时都拒绝跨站、歧义地址、凭据和页面片段', () => {
+  const origin = 'https://app.example.com';
+  for (const input of [
+    '', 'relative', '//app.example.com/a', '/\\app.example.com', '/foo/..//example.com', null,
+    'http://app.example.com/', 'https://app.example.com:1234/', 'https://other.example.com/',
+    'https://u:p@app.example.com/', 'file:///home/', 'data:,example', '/#/home',
+    '/account?access_token=test', '/account?%70assword=demo', '/a\nb'
+  ]) {
+    assert.equal(core.parseKeepAliveAddress(origin, input).ok, false, String(input));
+    assert.deepEqual(core.sanitizeKeepAlive({ [origin]: { minutes: 15, visitPath: input } }), {});
+  }
 });
 
 test('站点统计按账号数排序，忽略删除标记，计入占位账号，不泄漏明细', () => {

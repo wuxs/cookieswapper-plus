@@ -100,7 +100,7 @@
     const info = document.createElement('div');
     info.className = 'visit-info';
     const name = document.createElement('strong');
-    name.textContent = entry.site;
+    name.textContent = entry.site + visitPathLabel(entry.visitPath);
     const status = document.createElement('p');
     status.classList.toggle('is-error', entry.status === 'error');
     status.textContent = '每 ' + entry.minutes + ' 分钟 · ' + visitLabel(entry);

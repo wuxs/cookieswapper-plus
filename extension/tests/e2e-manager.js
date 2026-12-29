@@ -10,9 +10,14 @@ module.exports = async function testManager({ context, sw, panel, check }) {
   };
   let visits = 0;
   let edits = 0;
+  let customVisits = 0;
   let cloudReads = 0;
   let ciphertext = '';
   const server = http.createServer((req, res) => {
+    if (req.url === '/account?view=all' && req.method === 'GET') {
+      customVisits++;
+      return res.end('account');
+    }
     if (req.url === '/edit?draft=1') {
       edits++;
       res.setHeader('Set-Cookie', 'demo=original; Path=/; HttpOnly');
@@ -94,8 +99,51 @@ module.exports = async function testManager({ context, sw, panel, check }) {
       visits === 1 && edits === 1 && (await context.cookies(origin)).some(c => c.name === 'demo' && c.value === 'renewed'));
     await panel.evaluate(() => { document.querySelector('#toast').hidden = true; });
     await capture('keep-alive');
+    await panel.evaluate(() => {
+      document.querySelector('#keep-edit').click();
+      document.querySelector('#keep-current').click();
+    });
+    await panel.waitForFunction(() => document.querySelector('#keep-address').value === '/edit', null, { timeout: 3000 });
+    check('使用当前页只填入路径，保存前任务保持原地址', await sw.evaluate(async url =>
+      (await readKeepAlive())[url].visitPath === '/', origin));
+    await panel.evaluate(() => {
+      document.querySelector('#keep-address').value = 'https://other.test/account';
+      document.querySelector('#keep-save').click();
+    });
+    check('跨站地址给出行内错误，不关闭编辑器', await panel.isVisible('#keep-hint.is-error') &&
+      await panel.isVisible('#keep-editor'));
+    await panel.evaluate(async () => {
+      document.querySelector('#keep-home').click();
+      if (document.querySelector('#keep-address').value !== '/') throw Error('没有恢复首页');
+      document.querySelector('#keep-address').value = '/account?view=all';
+      await refresh();
+    });
+    check('刷新面板不覆盖同一页上的保活地址草稿', (await panel.inputValue('#keep-address')) === '/account?view=all');
+    await panel.setViewportSize({ width: 320, height: 600 });
+    check('窄侧边栏可以完整显示地址编辑器', await panel.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await capture('keep-address-narrow');
+    await panel.setViewportSize({ width: 380, height: 600 });
+    await capture('keep-address');
+    await panel.evaluate(url => {
+      document.querySelector('#keep-address').value = url + '/account?view=all';
+      document.querySelector('#keep-save').click();
+    }, origin);
+    await panel.waitForFunction(() => document.querySelector('#keep-result').textContent === '等待首次访问' &&
+      document.querySelector('#keep-editor').hidden, null, { timeout: 4000 });
+    await sw.evaluate(async () => {
+      const [alarm] = await chrome.alarms.getAll();
+      await chrome.alarms.create(alarm.name, { when: Date.now() + 1200, periodInMinutes: 30 });
+    });
+    await panel.waitForFunction(() => document.querySelector('#keep-result').textContent.includes('访问成功'),
+      null, { timeout: 10000 });
+    check('浏览器闹钟按自定义路径和参数发起一次访问，不重载原页面', customVisits === 1 && edits === 1 && visits === 1);
+    await panel.evaluate(() => { document.querySelector('#toast').hidden = true; });
+    await capture('keep-custom');
+    await panel.evaluate(() => document.querySelector('#keep-edit').click());
     await tab.close();
     await panel.bringToFront();
+    await panel.waitForFunction(() => document.querySelector('#keep-editor').hidden, null, { timeout: 3000 });
+    check('切换站点后清除上一个站点的编辑框内容', (await panel.inputValue('#keep-address')) === '');
     await panel.click('#btn-open-manager');
     await panel.waitForSelector('#site-rows tr');
     check('本机统计只列本地站点，未查看云端时不联网读取密文',
@@ -119,6 +167,7 @@ module.exports = async function testManager({ context, sw, panel, check }) {
     await panel.setViewportSize({ width: 380, height: 600 });
     await panel.click('[data-source="visits"]');
     await panel.waitForSelector('.visit-row');
+    check('管理页显示实际保活路径并隐藏查询值', (await panel.textContent('.visit-row strong')) === origin + '/account?…');
     await capture('visit-list');
     await panel.click('.visit-row button');
     await panel.waitForSelector('#detail-empty', { timeout: 3000 });

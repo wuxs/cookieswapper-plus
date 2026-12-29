@@ -327,6 +327,16 @@ async function restoreVisits() {
   for (const [origin, rule] of Object.entries(sites)) await scheduleVisit(origin, rule);
 }
 
+/** 用户点击「使用当前页」后才读取路径，查询参数和片段不自动填入。 */
+async function handleGetKeepAlivePage(message) {
+  const tab = await getActiveTab();
+  if (!message.origin || tabOrigin(tab) !== message.origin || tab.id !== message.tabId) {
+    return { ok: false, error: '当前页面已切换，请重新确认站点' };
+  }
+  const url = new URL(tab.url);
+  return { ok: true, path: url.pathname, omitted: Boolean(url.search || url.hash) };
+}
+
 function handleSetKeepAlive(message) {
   return queueWrite(async function () {
     const { origin, enabled, minutes } = message;
@@ -341,7 +351,16 @@ function handleSetKeepAlive(message) {
         return { ok: false, error: '当前页面已切换，请重新确认站点' };
       }
       if (!core.KEEP_ALIVE_MINUTES.includes(minutes)) return { ok: false, error: '请选择保活间隔' };
-      sites[origin] = Object.assign({ lastAt: 0, status: '' }, previous, { minutes: minutes });
+      // 只调整间隔时保留已保存的地址。换地址后，旧访问结果不再适用。
+      const input = message.address === undefined ? previous?.visitPath || '/' : message.address;
+      const address = core.parseKeepAliveAddress(origin, input);
+      if (!address.ok) return address;
+      const samePage = previous?.visitPath === address.path;
+      sites[origin] = {
+        minutes, visitPath: address.path,
+        lastAt: samePage ? previous.lastAt : 0,
+        status: samePage ? previous.status : ''
+      };
     } else {
       delete sites[origin];
     }
@@ -362,12 +381,13 @@ async function visitOnAlarm(alarm) {
   const sites = await readKeepAlive();
   if (!Object.hasOwn(sites, origin) || sites[origin].minutes !== alarm.periodInMinutes) return;
 
-  // 由浏览器处理当前登录态。只访问首页，不重放页面 URL，不跟随跳转，不读响应正文。
+  // 地址已经过同源校验。由浏览器处理当前登录态，不跟随跳转，不读响应正文。
+  const path = sites[origin].visitPath;
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, 15000);
   let status = 'error';
   try {
-    const response = await fetch(origin + '/', {
+    const response = await fetch(origin + path, {
       method: 'GET', credentials: 'include', redirect: 'manual', cache: 'no-store',
       referrerPolicy: 'no-referrer', signal: controller.signal
     });
@@ -381,7 +401,7 @@ async function visitOnAlarm(alarm) {
   }
   await queueWrite(async function () {
     const latest = await readKeepAlive();
-    if (!latest[origin] || latest[origin].minutes !== alarm.periodInMinutes) return;
+    if (latest[origin]?.visitPath !== path || latest[origin].minutes !== alarm.periodInMinutes) return;
     latest[origin].lastAt = Date.now();
     latest[origin].status = status;
     await chrome.storage.local.set({ [KEEP_ALIVE_KEY]: latest });
@@ -1107,6 +1127,7 @@ async function handleImportProfiles(message) {
 const HANDLERS = {
   GET_STATE: handleGetState,
   SET_KEEP_ALIVE: handleSetKeepAlive,
+  GET_KEEP_ALIVE_PAGE: handleGetKeepAlivePage,
   GET_KEEP_ALIVE: async function () { return { ok: true, sites: await readKeepAlive() }; },
   GET_SITE_STATS: handleGetSiteStats,
   SET_UI_MODE: handleSetUiMode,
