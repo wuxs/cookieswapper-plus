@@ -12,6 +12,33 @@
   const APP_ID = 'cookieswapper';
   const SCHEMA_VERSION = 1;
   const MAX_LABEL_LENGTH = 60;
+  const KEEP_ALIVE_MINUTES = Object.freeze([15, 30, 60, 120]);
+
+  // 只访问用户选中的来源首页，不保留路径、查询参数、片段或 URL 中的凭据。
+  function keepAliveOrigin(input) {
+    if (typeof input !== 'string' || !/^https?:\/\//i.test(input)) return '';
+    try {
+      const url = new URL(input);
+      return url.username || url.password ? '' : url.origin;
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function sanitizeKeepAlive(raw) {
+    const sites = {};
+    if (!isPlainObject(raw)) return sites;
+    for (const [origin, rule] of Object.entries(raw)) {
+      if (!origin || keepAliveOrigin(origin) !== origin || !isPlainObject(rule)) continue;
+      if (!KEEP_ALIVE_MINUTES.includes(rule.minutes)) continue;
+      sites[origin] = {
+        minutes: rule.minutes,
+        lastAt: Number.isFinite(rule.lastAt) ? rule.lastAt : 0,
+        status: ['ok', 'redirect', 'error'].includes(rule.status) ? rule.status : ''
+      };
+    }
+    return sites;
+  }
 
   /** 这些键名一旦作为对象键写入，会污染原型链，导入 / 存储读取时一律丢弃。 */
   const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -651,6 +678,26 @@
       if (kept.length) out[site] = kept;
     }
     return out;
+  }
+
+  /** 只统计快照里的记录，不判断站点是否仍认可登录态。 */
+  function summarizeSites(bySite) {
+    const totals = { accounts: 0, withCookies: 0, cookies: 0 };
+    const sites = [];
+    for (const [site, profiles] of Object.entries(filterTombstones(bySite))) {
+      const row = { site: site, accounts: profiles.length, withCookies: 0, cookies: 0 };
+      for (const profile of profiles) {
+        const count = Array.isArray(profile.cookies) ? profile.cookies.length : 0;
+        if (count) row.withCookies++;
+        row.cookies += count;
+      }
+      totals.accounts += row.accounts;
+      totals.withCookies += row.withCookies;
+      totals.cookies += row.cookies;
+      sites.push(row);
+    }
+    sites.sort(function (a, b) { return b.accounts - a.accounts || a.site.localeCompare(b.site); });
+    return { totals: totals, sites: sites };
   }
 
   /** 清理过期墓碑：太老的墓碑留着没有意义，还会让载荷越来越大。 */
@@ -1385,6 +1432,10 @@
     APP_ID: APP_ID,
     SCHEMA_VERSION: SCHEMA_VERSION,
     MAX_LABEL_LENGTH: MAX_LABEL_LENGTH,
+    KEEP_ALIVE_MINUTES: KEEP_ALIVE_MINUTES,
+    keepAliveOrigin: keepAliveOrigin,
+    sanitizeKeepAlive: sanitizeKeepAlive,
+    summarizeSites: summarizeSites,
     DANGEROUS_KEYS: DANGEROUS_KEYS,
     MULTI_PART_SUFFIXES: MULTI_PART_SUFFIXES,
 

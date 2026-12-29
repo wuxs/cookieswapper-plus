@@ -16,6 +16,11 @@ if (new URLSearchParams(window.location.search).get('mode') === 'popup') {
 const els = {
   mainView: document.getElementById('main-view'),
   settingsView: document.getElementById('settings-view'),
+  managerView: document.getElementById('manager-view'),
+  keepToggle: document.getElementById('keep-toggle'),
+  keepOptions: document.getElementById('keep-options'),
+  keepMinutes: document.getElementById('keep-minutes'),
+  keepResult: document.getElementById('keep-result'),
   btnOpenSettings: document.getElementById('btn-open-settings'),
   btnSettingsBack: document.getElementById('btn-settings-back'),
   btnSettingsSave: document.getElementById('btn-settings-save'),
@@ -59,6 +64,10 @@ const els = {
 
 /** 当前面板对应的站点键，由 GET_STATE 写入。 */
 let currentSite = '';
+let currentOrigin = '';
+let currentTabId = null;
+let keepPending = false;
+let refreshRequest = 0;
 /** 当前浏览器登录态匹配到的已保存会话（{ profileId, label }），没有则为 null。 */
 let currentMatch = null;
 /** 待保存的会话是「仅保存」还是「保存并退出」。 */
@@ -106,9 +115,49 @@ function setButtonsDisabled(disabled) {
 
 // ───────────────────────────── 渲染 ─────────────────────────────
 
+function visitLabel(rule) {
+  if (!rule.lastAt) return '等待首次访问';
+  const labels = { ok: '访问成功', redirect: '发生跳转', error: '访问失败' };
+  const time = new Date(rule.lastAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date(rule.lastAt).toDateString() === new Date().toDateString();
+  return (today ? time : core.formatTimestamp(rule.lastAt)) + ' · ' + labels[rule.status];
+}
+
+function renderKeepAlive(rule) {
+  els.keepToggle.disabled = !currentOrigin || keepPending;
+  els.keepToggle.checked = Boolean(rule);
+  els.keepOptions.hidden = !rule;
+  els.keepMinutes.disabled = keepPending;
+  els.keepMinutes.value = String(rule ? rule.minutes : 60);
+  els.keepResult.textContent = rule ? visitLabel(rule) : '';
+  els.keepResult.classList.toggle('is-error', Boolean(rule && rule.status === 'error'));
+  els.keepResult.title = '仅表示首页访问结果，登录是否续期由网站决定';
+}
+
+async function changeKeepAlive() {
+  const origin = currentOrigin;
+  const tabId = currentTabId;
+  const enabled = els.keepToggle.checked;
+  const minutes = Number(els.keepMinutes.value);
+  keepPending = true;
+  els.keepToggle.disabled = els.keepMinutes.disabled = true;
+  try {
+    unwrap(await send('SET_KEEP_ALIVE', { origin, tabId, enabled, minutes }), '无法保存保活设置');
+    showToast(enabled ? '已开启保活，每 ' + minutes + ' 分钟访问 ' + origin + '/' : '已关闭页面保活', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    keepPending = false;
+    await refresh();
+  }
+}
+
 function renderSite(state) {
+  currentOrigin = state.origin || '';
+  currentTabId = state.tabId;
+  renderKeepAlive(state.keepAlive);
   els.siteKey.textContent = state.site || '—';
-  els.siteHost.textContent = state.host || '当前标签页不支持此扩展';
+  els.siteHost.textContent = currentOrigin || state.host || '当前标签页不支持此扩展';
 
   const usable = Boolean(state.canOperate);
   els.btnSave.disabled = !usable;
@@ -163,6 +212,7 @@ function closeSettings() {
  * 用 currentColor 取色，所以 hover / is-primary / is-danger 的字色变化会自动生效。
  */
 const ACTION_ICONS = {
+  stats: 'M3 3v18h18M8 16v-5M13 16V5M18 16V8',
   // 对勾：应用这份快照
   apply: 'M20 6 9 17l-5-5',
   // 向右的箭头进入框内：登录（把身份送进去）
@@ -396,8 +446,10 @@ function renderProfiles(profiles) {
 }
 
 async function refresh() {
+  const request = ++refreshRequest;
   try {
     const state = unwrap(await send('GET_STATE'), '读取状态失败');
+    if (request !== refreshRequest) return;
     currentSite = state.site || '';
     currentMatch = state.currentMatch && state.currentMatch.profileId ? state.currentMatch : null;
     renderSite(state);
@@ -405,6 +457,7 @@ async function refresh() {
     renderProfiles(state.profiles || []);
     await refreshSync();
   } catch (err) {
+    if (request !== refreshRequest) return;
     setStatus('读取失败', 'error');
     showToast(err.message, 'error');
   }
@@ -912,6 +965,12 @@ async function importProfiles(file) {
 
 // ───────────────────────────── 事件绑定 ─────────────────────────────
 
+for (const minutes of core.KEEP_ALIVE_MINUTES) {
+  els.keepMinutes.add(new Option(String(minutes), String(minutes)));
+}
+els.keepToggle.addEventListener('change', changeKeepAlive);
+els.keepMinutes.addEventListener('change', changeKeepAlive);
+
 els.btnSave.addEventListener('click', function () { handleSaveButton('keep'); });
 els.btnSaveExit.addEventListener('click', function () { handleSaveButton('exit'); });
 els.btnSaveCancel.addEventListener('click', closeSaveForm);
@@ -947,9 +1006,9 @@ els.btnSyncClear.addEventListener('click', clearSyncCredential);
 els.btnSyncNow.addEventListener('click', syncNow);
 
 // 切换标签页 / 页面跳转时同步刷新站点与会话列表。
-chrome.tabs.onActivated.addListener(function () { refresh(); });
+chrome.tabs.onActivated.addListener(function () { if (!els.mainView.hidden) refresh(); });
 chrome.tabs.onUpdated.addListener(function (tabId, changeInfo) {
-  if (changeInfo.url || changeInfo.status === 'complete') refresh();
+  if (!els.mainView.hidden && (changeInfo.url || changeInfo.status === 'complete')) refresh();
 });
 
 // 同步是后台触发的（自动推送 / 定时），完成后要更新同步区显示

@@ -49,6 +49,12 @@ async function writeState(state) {
 // 就不会再有交错。
 let stateQueue = Promise.resolve();
 
+function queueWrite(task) {
+  const run = stateQueue.then(task);
+  stateQueue = run.catch(function () {});
+  return run;
+}
+
 /**
  * 原子地改状态：读取 → 交给 mutator 改 → 写回。
  * 所有并发调用会排队执行，不会互相覆盖。
@@ -61,15 +67,12 @@ let stateQueue = Promise.resolve();
  * @returns {Promise<object>} 改完之后的状态
  */
 function mutateState(mutator) {
-  const run = stateQueue.then(async function () {
+  return queueWrite(async function () {
     const state = await readState();
     await mutator(state);
     await writeState(state);
     return state;
   });
-  // 队列本身不能因为某次失败而断掉，否则后续改动全部卡死
-  stateQueue = run.catch(function () {});
-  return run;
 }
 
 // ───────────────────────────── 标签页辅助 ─────────────────────────────
@@ -279,6 +282,119 @@ async function clearTabStorage(tab) {
   }
 }
 
+// 保活规则只存本机，独立于快照的导入、导出和同步。每个来源有独立的周期。
+const KEEP_ALIVE_KEY = 'cws_keep_alive';
+const ALARM_PREFIX = 'cws-visit:';
+
+// 面板只订阅业务通知，避免把整个存储变更（包括同步密码与会话内容）发过去。
+if (chrome.storage.local.onChanged) {
+  chrome.storage.local.onChanged.addListener(function (changes) {
+    if (changes[KEEP_ALIVE_KEY]) {
+      const sites = core.sanitizeKeepAlive(changes[KEEP_ALIVE_KEY].newValue);
+      chrome.runtime.sendMessage({ type: 'KEEP_ALIVE_STATE', sites }).catch(function () {});
+    }
+    if (changes[STATE_KEY]) {
+      chrome.runtime.sendMessage({ type: 'LOCAL_DATA_CHANGED' }).catch(function () {});
+    }
+  });
+}
+
+async function readKeepAlive() {
+  const bag = await chrome.storage.local.get(KEEP_ALIVE_KEY);
+  return core.sanitizeKeepAlive(bag[KEEP_ALIVE_KEY]);
+}
+
+function tabOrigin(tab) {
+  return tab && !tab.incognito && !tab.pendingUrl ? core.keepAliveOrigin(tab.url) : '';
+}
+
+function scheduleVisit(origin, rule) {
+  const name = ALARM_PREFIX + origin;
+  if (!rule) return chrome.alarms.clear(name);
+  return chrome.alarms.create(name, { periodInMinutes: rule.minutes });
+}
+
+async function restoreVisits() {
+  const sites = await readKeepAlive();
+  const alarms = await chrome.alarms.getAll();
+  for (const alarm of alarms) {
+    if (!alarm.name.startsWith(ALARM_PREFIX)) continue;
+    const origin = alarm.name.slice(ALARM_PREFIX.length);
+    if (!Object.hasOwn(sites, origin)) await chrome.alarms.clear(alarm.name);
+    else if (sites[origin].minutes === alarm.periodInMinutes) delete sites[origin];
+  }
+  // 已存在的任务保留原触发时间，避免每次唤醒 worker 都推迟下一次访问。
+  for (const [origin, rule] of Object.entries(sites)) await scheduleVisit(origin, rule);
+}
+
+function handleSetKeepAlive(message) {
+  return queueWrite(async function () {
+    const { origin, enabled, minutes } = message;
+    if (!origin || core.keepAliveOrigin(origin) !== origin || typeof enabled !== 'boolean') {
+      return { ok: false, error: '无效的保活设置' };
+    }
+    const sites = await readKeepAlive();
+    const previous = sites[origin];
+    if (enabled) {
+      const tab = await getActiveTab();
+      if (tabOrigin(tab) !== origin || tab.id !== message.tabId) {
+        return { ok: false, error: '当前页面已切换，请重新确认站点' };
+      }
+      if (!core.KEEP_ALIVE_MINUTES.includes(minutes)) return { ok: false, error: '请选择保活间隔' };
+      sites[origin] = Object.assign({ lastAt: 0, status: '' }, previous, { minutes: minutes });
+    } else {
+      delete sites[origin];
+    }
+    await scheduleVisit(origin, sites[origin]);
+    try {
+      await chrome.storage.local.set({ [KEEP_ALIVE_KEY]: sites });
+    } catch (err) {
+      await scheduleVisit(origin, previous);
+      throw err;
+    }
+    return { ok: true, rule: sites[origin] || null };
+  });
+}
+
+async function visitOnAlarm(alarm) {
+  if (!alarm.name.startsWith(ALARM_PREFIX)) return;
+  const origin = alarm.name.slice(ALARM_PREFIX.length);
+  const sites = await readKeepAlive();
+  if (!Object.hasOwn(sites, origin) || sites[origin].minutes !== alarm.periodInMinutes) return;
+
+  // 由浏览器处理当前登录态。只访问首页，不重放页面 URL，不跟随跳转，不读响应正文。
+  const controller = new AbortController();
+  const timer = setTimeout(function () { controller.abort(); }, 15000);
+  let status = 'error';
+  try {
+    const response = await fetch(origin + '/', {
+      method: 'GET', credentials: 'include', redirect: 'manual', cache: 'no-store',
+      referrerPolicy: 'no-referrer', signal: controller.signal
+    });
+    if (response.type === 'opaqueredirect') status = 'redirect';
+    else if (response.ok) status = 'ok';
+    if (response.body) await response.body.cancel();
+  } catch (err) {
+    // 网络失败留待下一轮，状态不包含网址参数、响应内容或异常详情。
+  } finally {
+    clearTimeout(timer);
+  }
+  await queueWrite(async function () {
+    const latest = await readKeepAlive();
+    if (!latest[origin] || latest[origin].minutes !== alarm.periodInMinutes) return;
+    latest[origin].lastAt = Date.now();
+    latest[origin].status = status;
+    await chrome.storage.local.set({ [KEEP_ALIVE_KEY]: latest });
+  });
+}
+
+if (chrome.alarms) {
+  chrome.alarms.onAlarm.addListener(function (alarm) {
+    visitOnAlarm(alarm).catch(function () { console.warn('无法更新页面保活状态'); });
+  });
+  queueWrite(restoreVisits).catch(function () { console.warn('无法恢复页面保活任务'); });
+}
+
 // ───────────────────────────── 业务操作 ─────────────────────────────
 
 /** 当前标签页所处的站点键；不可注入的页面返回 ''。 */
@@ -287,22 +403,11 @@ function siteKeyForTab(tab) {
   return core.getSiteKey(tab.url);
 }
 
-/**
- * 「当前登录的是谁」的短时缓存。
- *
- * GET_STATE 在每次切换标签页、页面加载完成时都会触发（sidepanel.js 里那两个
- * tabs 监听器）。如果每次都去问 /api/auth/session，切几下标签就是一堆请求 ——
- * 那是个真网络请求，不是本地读。
- *
- * 所以缓存几秒：同一轮 UI 刷新（切标签、点应用后的 refresh）共用一次结果。
- * 缓存刻意做得**很短**，因为用户手动登录/登出后要能很快反映出来。
- *
- * 注意 MV3 的 service worker 随时可能被回收，这个缓存跟着一起没了 ——
- * 那没关系，它只是省请求的优化，丢了就重新查一次。
- */
 async function handleGetState() {
   const tab = await getActiveTab();
   const site = siteKeyForTab(tab);
+  const origin = tabOrigin(tab);
+  const keepAlive = origin ? (await readKeepAlive())[origin] : null;
   const state = await readState();
   // 墓碑只是同步用的标记，不该出现在列表里
   const list = core.filterTombstones(
@@ -330,6 +435,8 @@ async function handleGetState() {
     ok: true,
     site: site,
     host: tab ? core.getHostname(tab.url) : '',
+    origin: origin,
+    keepAlive: keepAlive || null,
     tabId: tab && tab.id ? tab.id : null,
     canOperate: Boolean(site) && isInjectableUrl(tab && tab.url),
     // 点击工具栏图标时的打开方式：sidepanel（默认）或 popup
@@ -640,13 +747,8 @@ function syncEndpoint(baseUrl, spaceId) {
   return base + '/api/blob/' + encodeURIComponent(spaceId);
 }
 
-/**
- * 执行一轮完整同步：拉取 → 解密 → 合并 → 上传。
- *
- * **绝不抛异常**：同步是附加功能，任何失败都只记状态并如实返回，
- * 不能让网络问题影响用户本地保存会话这份主功能。
- */
-async function runSync() {
+/** 从已保存的配置派生同步地址。结果只供 worker 内部使用。 */
+async function getSyncTarget() {
   const credential = await readSyncCredential();
   if (!credential) return { ok: false, error: '还没有填写同步密码' };
 
@@ -661,9 +763,35 @@ async function runSync() {
   const url = before.settings && before.settings.sync ? before.settings.sync.url : '';
   const endpoint = syncEndpoint(url, spaceId);
   if (!endpoint) return { ok: false, error: '还没有配置同步服务器地址' };
+  return { ok: true, name, credential, endpoint, spaceId, savedSpaceId: before.settings.sync.spaceId };
+}
+
+/** 统计不会触发合并、上传或写入本机，也不向面板返回账号和 Cookie 明细。 */
+async function handleGetSiteStats(message) {
+  if (message.source === 'local') {
+    const state = await readState();
+    return { ok: true, stats: core.summarizeSites(state.bySite) };
+  }
+  if (message.source !== 'cloud') return { ok: false, error: '请选择数据来源' };
+  const target = await getSyncTarget();
+  if (!target.ok) return { ok: false, error: target.error, needsConfig: true };
+  const remote = await fetchRemote(target.endpoint, AbortSignal.timeout(15000));
+  if (!remote.ok) return remote;
+  const bySite = remote.empty ? {} : await decodeRemote(target.name, target.credential, remote.ciphertext);
+  if (!bySite || (!remote.empty && !remote.ciphertext)) {
+    return { ok: false, error: '云端数据无法解密，请检查同步设置' };
+  }
+  return { ok: true, stats: core.summarizeSites(bySite), version: remote.version };
+}
+
+/** 执行一轮完整同步。 */
+async function runSync() {
+  const target = await getSyncTarget();
+  if (!target.ok) return target;
+  const { name, credential, spaceId, endpoint } = target;
 
   // 用 spaceId 写进 settings，UI 上能看到「当前空间」便于核对是否同一份数据
-  if (before.settings.sync.spaceId !== spaceId) {
+  if (target.savedSpaceId !== spaceId) {
     await mutateState(function (state) {
       state.settings = core.sanitizeSettings(Object.assign({}, state.settings, {
         sync: Object.assign({}, state.settings.sync, { spaceId: spaceId })
@@ -722,9 +850,9 @@ async function runSync() {
 }
 
 /** 拉取远端密文。404 视为「还没数据」而不是错误。 */
-async function fetchRemote(endpoint) {
+async function fetchRemote(endpoint, signal) {
   try {
-    const response = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+    const response = await fetch(endpoint, { method: 'GET', cache: 'no-store', signal: signal });
     if (response.status === 404) return { ok: true, empty: true, version: 0, ciphertext: '' };
     if (!response.ok) return { ok: false, error: '拉取失败（HTTP ' + response.status + '）' };
 
@@ -978,6 +1106,9 @@ async function handleImportProfiles(message) {
 
 const HANDLERS = {
   GET_STATE: handleGetState,
+  SET_KEEP_ALIVE: handleSetKeepAlive,
+  GET_KEEP_ALIVE: async function () { return { ok: true, sites: await readKeepAlive() }; },
+  GET_SITE_STATS: handleGetSiteStats,
   SET_UI_MODE: handleSetUiMode,
   GET_SYNC_STATE: handleGetSyncState,
   CHECK_CLOUD_HEALTH: handleCheckCloudHealth,

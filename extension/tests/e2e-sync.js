@@ -2,11 +2,11 @@
  * 云同步 —— 端到端验证（需要真实跑着 Go 后端）。
  *
  * 与其它 E2E 不同，这个文件**依赖外部服务**：它会真的把密文推到
- * 后端（../server）并拉回来，以验证「另一台设备」能拿到可用的登录态。
+ * 后端并拉回来，以验证「另一台设备」能拿到可用的登录态。
  * 没有可用后端时跳过，不算失败。
  *
- * 起后端（仓库里后端在 ../server）：
- *   cd ../server && go run . -addr 127.0.0.1:18787 -db /tmp/cws-e2e.db
+ * 进入独立的 DeadDrop 仓库并启动测试服务
+ *   go run . -addr 127.0.0.1:18787 -db /tmp/cws-e2e.db
  * 跑测试：
  *   SYNC_BASE=http://127.0.0.1:18787 PLAYWRIGHT_PATH=... CHROME_PATH=... node tests/e2e-sync.js
  *
@@ -43,7 +43,7 @@ async function backendAlive() {
 (async()=>{
   if (!await backendAlive()) {
     console.log('跳过同步 E2E：后端 ' + BASE + ' 不可达。');
-    console.log('  起后端：cd ../server && go run . -addr 127.0.0.1:18787');
+    console.log('  在 DeadDrop 仓库中运行 go run . -addr 127.0.0.1:18787 -db /tmp/cws-e2e.db');
     process.exit(0);
   }
   const CRED='e2e-test-credential-'+Date.now();
@@ -76,8 +76,18 @@ async function backendAlive() {
   const beforeB=await B.ev(`const s=await readState(); return Object.keys(s.bySite).length;`);
   ck('设备B 同步前本地是空的', beforeB===0, 'bySite 键数='+beforeB);
 
+  const remoteStats=await B.ev("return await handleGetSiteStats({source:'cloud'});");
+  const localStats=await B.ev("return await handleGetSiteStats({source:'local'});");
+  ck('未同步的设备可只读查看云端站点、账号、Cookie 和占位账号数量',
+    remoteStats.ok && remoteStats.stats.sites.length===1 &&
+    remoteStats.stats.sites[0].site==='example.com' && remoteStats.stats.totals.accounts===2 &&
+    remoteStats.stats.totals.withCookies===1 && remoteStats.stats.totals.cookies===1);
+  ck('云端统计不合并本机数据，不暴露邮箱或 Cookie 内容',
+    localStats.stats.sites.length===0 && !/TOKEN-A|@x.com/.test(JSON.stringify(remoteStats)));
+
   const pull=await B.ev(`return await handleSyncNow();`);
   ck('设备B 拉取同步成功', pull.ok===true, JSON.stringify(pull));
+  ck('查看云端统计没有产生额外的上传版本', pull.version===push.version+1);
 
   const gotB=await B.ev(`
     const s=await readState();
@@ -112,7 +122,7 @@ async function backendAlive() {
   await D.ev(`await handleSetSyncCredential({credential:${JSON.stringify(CRED)}}); return true;`);
   // 起一个真实标签页，否则 handleSaveProfile 会因「当前页面不支持」而失败
   const page=await D.ctx.newPage();
-  await page.goto('http://127.0.0.1:18787/healthz',{waitUntil:'domcontentloaded'});
+  await page.goto(BASE+'/healthz',{waitUntil:'domcontentloaded'});
   const saved=await D.ev(`
     const p=CookieSwapperCore.createProfile({site:'127.0.0.1',email:'offline@x.com',
       cookies:[{name:'s',domain:'127.0.0.1',path:'/',value:'v'}]});

@@ -776,3 +776,155 @@ html.popup-mode body { overflow-y: auto; }
 
 /* 同步卡片里的开关不需要上分隔线（它下面还有按钮，加线会显乱） */
 .sync-card .switch-row { border-top: none; margin-top: 10px; padding-top: 0; }
+
+/* 当前站点的保活开关 */
+.keep-switch.switch-row {
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.keep-switch .switch-title { font-weight: 500; }
+.keep-switch:has(:disabled) { color: var(--text-muted); cursor: not-allowed; }
+.keep-switch:has(:disabled) .switch-title { color: inherit; }
+.keep-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.keep-options select {
+  border: 1px solid #c7dbff;
+  padding: 3px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--primary);
+  border-radius: 5px;
+  background: #eff6ff;
+}
+.keep-options .is-error, .visit-info .is-error { color: var(--danger); }
+.manage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+}
+
+/* 数据管理 */
+.data-sources {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: var(--border);
+  border-radius: var(--radius);
+}
+.data-sources button {
+  padding: 7px 0;
+  font: inherit;
+  font-weight: 500;
+  font-size: 12px;
+  border: 0;
+  border-radius: 7px;
+  color: #48566e;
+  background: transparent;
+  cursor: pointer;
+}
+.data-sources button:hover { background: var(--bg); }
+.data-sources button[aria-pressed=true] {
+  color: var(--primary);
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+#manager-view button:focus-visible, .manage-link:focus-visible, .keep-options select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+#btn-manager-config { margin-top: 10px; }
+#manager-notice { overflow-wrap: anywhere; }
+.data-summary, .data-detail { padding: 14px; font-variant-numeric: tabular-nums; }
+.data-totals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.data-totals div + div { border-left: 1px solid var(--border); }
+.data-totals dd {
+  margin: 2px 0 0;
+  color: var(--text);
+  font: 650 21px/1.25 "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.data-legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.data-legend b { color: var(--text); }
+.data-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--primary);
+  margin-right: 5px;
+}
+.data-legend span + span::before, .site-bar { background: #cfd7e6; }
+.data-detail .section-heading { margin-bottom: 5px; }
+.data-detail h2 { color: var(--text); }
+#site-search { width: 54%; max-width: 200px; padding: 5px 8px; font-size: 12px; }
+#site-table {
+  width: 100%;
+  text-align: right;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+#site-table th, #site-table td { padding: 8px 0; overflow-wrap: anywhere; }
+#site-table th:first-child { width: 58%; text-align: left; }
+#site-table thead th { font-size: 11px; color: var(--text-muted); font-weight: 500; }
+#site-table tbody th { font-weight: 600; }
+#site-table tbody tr, .visit-row + .visit-row { border-top: 1px solid var(--border); }
+#site-table tr:last-child > * { padding-bottom: 2px; }
+.site-bar {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.site-bar span { display: block; height: 100%; background: var(--primary); }
+.visit-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.visit-info { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.visit-info p, .data-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin: 4px 0 0;
+  line-height: 1.6;
+}
+.data-note { margin: 0 5px; }
+@media (max-width: 359px) {
+  .hero-header { padding: 10px; gap: 5px; }
+  .hero-copy h1 { font-size: 13px; }
+  .hero-actions { gap: 5px; }
+  .cloud-status { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch-row input[type=checkbox], .switch-row input[type=checkbox]::after { transition: none; }
+}

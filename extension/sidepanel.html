@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cookie Swapper Plus</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
@@ -29,9 +30,18 @@
         <section class="panel-surface site-card">
           <div class="section-heading">
             <h2>当前站点</h2>
+            <label class="switch-row keep-switch" title="定时访问当前域名首页，仅作用于浏览器当前账号">
+              <input id="keep-toggle" type="checkbox" role="switch" aria-label="页面保活" aria-describedby="keep-description" disabled>
+              <span class="switch-title">页面保活</span>
+            </label>
           </div>
           <div class="site-key" id="site-key">—</div>
           <div id="site-host" class="site-host">正在读取当前标签页…</div>
+          <span id="keep-description" class="sr-only">在本机定时访问当前域名首页，只使用浏览器当前登录状态。</span>
+          <div id="keep-options" class="keep-options" hidden>
+            <label>每 <select id="keep-minutes" aria-label="保活间隔（分钟）"></select> 分钟访问首页</label>
+            <span id="keep-result" aria-live="polite"></span>
+          </div>
 
           <div class="action-grid">
             <button id="btn-save" class="btn btn-primary" type="button">保存当前会话</button>
@@ -66,11 +76,55 @@
           <button id="btn-export-compat" class="btn btn-secondary btn-small" type="button">原版兼容</button>
           <button id="btn-export-cancel" class="btn btn-ghost btn-small" type="button">取消</button>
         </div>
+        <button id="btn-open-manager" class="btn btn-secondary btn-small manage-link" type="button">数据管理</button>
         <button id="btn-export" class="btn btn-ghost btn-small" type="button">导出全部</button>
         <button id="btn-import" class="btn btn-ghost btn-small" type="button">导入</button>
         <!-- 除 JSON 外也接受纯文本：一行一个邮箱即可批量建占位账号 -->
         <input id="import-file" type="file" accept="application/json,.json,text/plain,.txt,.csv" hidden>
       </footer>
+    </div>
+
+    <div id="manager-view" class="view-stack" hidden>
+      <header class="settings-header panel-surface">
+        <button id="btn-manager-back" class="icon-btn settings-back" type="button" aria-label="返回" title="返回"></button>
+        <h1>数据管理</h1>
+        <button id="btn-manager-refresh" class="btn btn-ghost btn-small" type="button">刷新</button>
+      </header>
+      <main class="workspace-body">
+        <div class="data-sources" role="group" aria-label="数据来源">
+          <button type="button" data-source="local" aria-pressed="true">本机数据</button>
+          <button type="button" data-source="cloud" aria-pressed="false">云端数据</button>
+          <button type="button" data-source="visits" aria-pressed="false">页面保活</button>
+        </div>
+        <section id="manager-message" class="panel-surface empty-state" hidden>
+          <div id="manager-notice" role="status"></div>
+          <button id="btn-manager-config" class="btn btn-secondary btn-small" type="button" hidden>前往云同步设置</button>
+        </section>
+        <section id="data-summary" class="panel-surface data-summary" aria-label="统计" hidden>
+          <dl class="data-totals">
+            <div><dt>站点</dt><dd id="total-sites"></dd></div>
+            <div><dt>账号</dt><dd id="total-accounts"></dd></div>
+            <div><dt>Cookie</dt><dd id="total-cookies"></dd></div>
+          </dl>
+          <div class="data-legend">
+            <span>含 Cookie <b id="with-cookies"></b> 个账号</span>
+            <span>无 Cookie <b id="without-cookies"></b> 个账号</span>
+          </div>
+        </section>
+        <section id="data-detail" class="panel-surface data-detail" hidden>
+          <div class="section-heading">
+            <h2 id="detail-title">站点明细</h2>
+            <input id="site-search" type="search" class="text-input" placeholder="搜索域名" aria-label="搜索域名">
+          </div>
+          <table id="site-table">
+            <thead><tr><th scope="col">站点</th><th scope="col">账号</th><th scope="col">Cookie</th></tr></thead>
+            <tbody id="site-rows"></tbody>
+          </table>
+          <div id="visit-rows"></div>
+          <div id="detail-empty" class="empty-state" role="status" hidden></div>
+        </section>
+        <p id="data-note" class="data-note"></p>
+      </main>
     </div>
 
     <!-- ── 设置页视图 ── -->
@@ -154,6 +208,7 @@
             </label>
 
             <div class="sync-actions sync-actions-end">
+              <button id="btn-cloud-stats" class="btn btn-ghost btn-small manage-link" type="button">查看云端数据</button>
               <button id="btn-sync-now" class="btn btn-secondary btn-small" type="button">立即同步</button>
             </div>
           </div>
@@ -167,5 +222,6 @@
 
   <script src="core.js"></script>
   <script src="sidepanel.js"></script>
+  <script src="manager.js"></script>
 </body>
 </html>

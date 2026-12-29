@@ -486,6 +486,7 @@ async function main() {
     }
   }
 
+  await require('./e2e-manager.js')({ context, sw, panel, check });
   await context.close();
 }
 

@@ -1552,3 +1552,39 @@ test('matchCurrentProfile：共享的 csrf 类 cookie 不能掩盖会话 cookie 
   );
   assert.equal(match, null);
 });
+
+test('保活只保留精确来源，忽略路径、查询、片段，拒绝带凭据和非网页地址', () => {
+  assert.equal(core.keepAliveOrigin('https://App.example.com:8443/report?date=now#chart'), 'https://app.example.com:8443');
+  assert.equal(core.keepAliveOrigin('http://localhost:7070/'), 'http://localhost:7070');
+  for (const url of ['chrome://newtab', 'about:blank', 'example.com', 'https://a:b@x.test', null]) {
+    assert.equal(core.keepAliveOrigin(url), '');
+  }
+  assert.deepEqual(core.sanitizeKeepAlive({
+    'https://example.com': { minutes: 60, path: '/ignored' },
+    'https://other.test/submit': { minutes: 15 },
+    'https://other.test': { minutes: 0 },
+    'file:///': { minutes: 60 },
+    '': { minutes: 60 }
+  }), { 'https://example.com': { minutes: 60, lastAt: 0, status: '' } });
+});
+
+test('站点统计按账号数排序，忽略删除标记，计入占位账号，不泄漏明细', () => {
+  const profile = { label: 'private', cookies: [{ value: 'hidden' }, { value: 'hidden2' }] };
+  const deleted = { deleted: true, cookies: [{}] };
+  const summary = core.summarizeSites({
+    'gone.test': [deleted], 'empty.test': [], 'two.test': [profile, deleted],
+    'many.test': [profile, { cookies: [], accountEmail: 'demo@test.local' }, null],
+    'one.test': [profile]
+  });
+  assert.deepEqual(summary, {
+    totals: { accounts: 4, withCookies: 3, cookies: 6 },
+    sites: [
+      { site: 'many.test', accounts: 2, withCookies: 1, cookies: 2 },
+      { site: 'one.test', accounts: 1, withCookies: 1, cookies: 2 },
+      { site: 'two.test', accounts: 1, withCookies: 1, cookies: 2 }
+    ]
+  });
+  assert.deepEqual(core.summarizeSites(null), {
+    totals: { accounts: 0, withCookies: 0, cookies: 0 }, sites: []
+  });
+});
