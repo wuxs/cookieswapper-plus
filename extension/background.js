@@ -3,8 +3,8 @@
  *
  * 职责：所有跟 chrome.* 打交道的部分。业务规则一律委托给 core.js。
  *
- * MV3 的 service worker 随时可能被回收，所以**状态只存 chrome.storage.local**，
- * 本文件里不保留任何跨消息的内存状态。
+ * MV3 的 service worker 随时可能被回收，持久状态存 chrome.storage.local，
+ * 本次浏览器运行期间的健康检查结果存 chrome.storage.session。
  */
 'use strict';
 
@@ -285,6 +285,8 @@ async function clearTabStorage(tab) {
 // 保活规则只存本机，独立于快照的导入、导出和同步。每个来源有独立的周期。
 const KEEP_ALIVE_KEY = 'cws_keep_alive';
 const ALARM_PREFIX = 'cws-visit:';
+const HEALTH_ALARM = 'cws-cloud-health';
+const HEALTH_KEY = 'cws_cloud_health';
 
 // 面板只订阅业务通知，避免把整个存储变更（包括同步密码与会话内容）发过去。
 if (chrome.storage.local.onChanged) {
@@ -312,6 +314,13 @@ function scheduleVisit(origin, rule) {
   const name = ALARM_PREFIX + origin;
   if (!rule) return chrome.alarms.clear(name);
   return chrome.alarms.create(name, { periodInMinutes: rule.minutes });
+}
+
+// 限于普通窗口默认 Cookie 存储和本次保活地址，不扫描其他站点、容器或无痕窗口。
+async function renewalTarget(url, state) {
+  const cookies = await chrome.cookies.getAll({ url });
+  const profiles = state.bySite[core.getSiteKey(url)] || [];
+  return { cookies, profile: core.matchRenewalProfile(profiles, cookies, url) };
 }
 
 async function restoreVisits() {
@@ -361,18 +370,43 @@ function handleSetKeepAlive(message) {
         lastAt: samePage ? previous.lastAt : 0,
         status: samePage ? previous.status : ''
       };
+      if (message.autoSave === true) {
+        const { profile } = await renewalTarget(origin + address.path, await readState());
+        if (!profile || profile.id !== message.profileId) {
+          return { ok: false, error: '无法在该地址唯一识别账号，请确认当前会话已保存，且保活地址需要登录' };
+        }
+        sites[origin].saveProfileId = profile.id;
+        sites[origin].saveStatus = '';
+      } else if (message.autoSave === undefined && previous?.saveProfileId) {
+        sites[origin].saveProfileId = previous.saveProfileId;
+        sites[origin].saveStatus = samePage ? previous.saveStatus : '';
+      }
     } else {
       delete sites[origin];
     }
-    await scheduleVisit(origin, sites[origin]);
+    // 单独切换自动保存不需要推迟下一次保活。
+    const reschedule = !enabled || previous?.minutes !== minutes || previous.visitPath !== sites[origin].visitPath;
+    if (reschedule) await scheduleVisit(origin, sites[origin]);
     try {
       await chrome.storage.local.set({ [KEEP_ALIVE_KEY]: sites });
     } catch (err) {
-      await scheduleVisit(origin, previous);
+      if (reschedule) await scheduleVisit(origin, previous);
       throw err;
     }
     return { ok: true, rule: sites[origin] || null };
   });
+}
+
+// 访问前后分别验证账号。提交时重新读快照，不覆盖请求期间的编辑或删除。
+async function saveRenewal(url, id, before) {
+  if (before === undefined) return 'error';
+  if (!before || before.id !== id) return 'unmatched';
+  const state = await readState();
+  const { profile, cookies } = await renewalTarget(url, state);
+  if (!profile || profile.id !== id || profile.updatedAt !== before.updatedAt) return 'unmatched';
+  if (!core.saveCookieExpirations(profile, cookies)) return 'unchanged';
+  await writeState(state);
+  return 'saved';
 }
 
 async function visitOnAlarm(alarm) {
@@ -382,7 +416,16 @@ async function visitOnAlarm(alarm) {
   if (!Object.hasOwn(sites, origin) || sites[origin].minutes !== alarm.periodInMinutes) return;
 
   // 地址已经过同源校验。由浏览器处理当前登录态，不跟随跳转，不读响应正文。
-  const path = sites[origin].visitPath;
+  const { visitPath: path, saveProfileId } = sites[origin];
+  let before;
+  if (saveProfileId) {
+    try {
+      const { profile } = await renewalTarget(origin + path, await readState());
+      before = profile && { id: profile.id, updatedAt: profile.updatedAt };
+    } catch (err) {
+      // Cookie 读取失败不影响原有保活。
+    }
+  }
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, 15000);
   let status = 'error';
@@ -399,20 +442,35 @@ async function visitOnAlarm(alarm) {
   } finally {
     clearTimeout(timer);
   }
-  await queueWrite(async function () {
+  const saved = await queueWrite(async function () {
     const latest = await readKeepAlive();
-    if (latest[origin]?.visitPath !== path || latest[origin].minutes !== alarm.periodInMinutes) return;
-    latest[origin].lastAt = Date.now();
-    latest[origin].status = status;
+    const rule = latest[origin];
+    if (rule?.visitPath !== path || rule.minutes !== alarm.periodInMinutes || rule.saveProfileId !== saveProfileId) return;
+    rule.lastAt = Date.now();
+    rule.status = status;
+    if (saveProfileId) {
+      try {
+        rule.saveStatus = status === 'ok' ? await saveRenewal(origin + path, saveProfileId, before) : 'skipped';
+      } catch (err) {
+        rule.saveStatus = 'error';
+      }
+    }
     await chrome.storage.local.set({ [KEEP_ALIVE_KEY]: latest });
+    return rule.saveStatus === 'saved';
   });
+  if (saved) await autoSyncIfEnabled();
 }
 
 if (chrome.alarms) {
   chrome.alarms.onAlarm.addListener(function (alarm) {
+    if (alarm.name === HEALTH_ALARM) {
+      handleCheckCloudHealth(alarm).catch(function () { console.warn('无法更新云端健康状态'); });
+      return;
+    }
     visitOnAlarm(alarm).catch(function () { console.warn('无法更新页面保活状态'); });
   });
   queueWrite(restoreVisits).catch(function () { console.warn('无法恢复页面保活任务'); });
+  queueWrite(restoreHealthAlarm).catch(function () { console.warn('无法恢复云端健康检查'); });
 }
 
 // ───────────────────────────── 业务操作 ─────────────────────────────
@@ -947,6 +1005,7 @@ async function handleSetSyncConfig(message) {
   if (typeof message.enabled === 'boolean') patch.enabled = message.enabled;
   if (typeof message.url === 'string') patch.url = message.url;
   if (typeof message.name === 'string') patch.name = message.name;
+  if (core.HEALTH_MINUTES.includes(message.healthMinutes)) patch.healthMinutes = message.healthMinutes;
 
   let settings = null;
   await mutateState(function (state) {
@@ -955,6 +1014,8 @@ async function handleSetSyncConfig(message) {
     }));
     settings = state.settings;
   });
+
+  if (chrome.alarms) await queueWrite(restoreHealthAlarm);
 
   // 用户名参与空间派生：用户名改了之后刷新展示用 spaceId（有密码时才谈得上）
   if (typeof patch.name === 'string') {
@@ -1010,20 +1071,60 @@ async function handleSyncNow() {
   return await runSync();
 }
 
-/** 只探测服务存活，不读取同步密码或传输会话数据。 */
-async function handleCheckCloudHealth() {
-  const state = await readState();
-  const url = state.settings.sync.url.trim().replace(/\/+$/, '');
-  if (!url) return { ok: true, url: '', available: false, message: '尚未配置中转服务器地址' };
+function healthBase(sync) {
+  return sync.url.replace(/\/+$/, '');
+}
 
+// 定时探测无需构建所有账号的 Cookie 和网页存储副本。
+async function readSyncSettings() {
+  const data = await chrome.storage.local.get(STATE_KEY);
+  return core.sanitizeSettings(data[STATE_KEY]?.settings).sync;
+}
+
+async function restoreHealthAlarm() {
+  const sync = await readSyncSettings();
+  const url = healthBase(sync);
+  const minutes = core.healthEndpoint(url) ? sync.healthMinutes : 0;
+  const alarm = (await chrome.alarms.getAll()).find(a => a.name === HEALTH_ALARM);
+  if (!minutes && alarm) await chrome.alarms.clear(HEALTH_ALARM);
+  if (minutes && alarm?.periodInMinutes !== minutes) {
+    await chrome.alarms.create(HEALTH_ALARM, { periodInMinutes: minutes });
+  }
+  const last = (await chrome.storage.session.get(HEALTH_KEY))[HEALTH_KEY];
+  if (last && last.url !== url) await chrome.storage.session.remove(HEALTH_KEY);
+}
+
+// 手动检查和闹钟共用同一个在途请求。只在本次浏览器会话内保存最近结果。
+const healthRequests = new Map();
+async function handleCheckCloudHealth(alarm) {
+  const sync = await readSyncSettings();
+  const url = healthBase(sync);
+  if (!url) return { ok: true, url: '', available: false, message: '尚未配置中转服务器地址' };
+  const endpoint = core.healthEndpoint(url);
+  if (!endpoint) return { ok: true, url, available: false, message: '请填写不含凭据、查询参数或片段的 HTTP 或 HTTPS 地址' };
+  const scheduled = alarm?.name === HEALTH_ALARM;
+  if (scheduled && (!sync.healthMinutes || sync.healthMinutes !== alarm.periodInMinutes)) return;
+  if (healthRequests.has(url)) return healthRequests.get(url);
+  const request = probeCloud(url, endpoint).then(async function (result) {
+    result.checkedAt = Date.now();
+    await queueWrite(async function () {
+      const current = await readSyncSettings();
+      if (healthBase(current) !== url || (scheduled && current.healthMinutes !== sync.healthMinutes)) return;
+      await chrome.storage.session.set({ [HEALTH_KEY]: result });
+      chrome.runtime.sendMessage({ type: 'CLOUD_HEALTH_STATE', result }).catch(function () {});
+    });
+    return result;
+  }).finally(function () { healthRequests.delete(url); });
+  healthRequests.set(url, request);
+  return request;
+}
+
+/** 只探测服务存活，不读取同步密码或传输会话数据。 */
+async function probeCloud(url, endpoint) {
   const controller = new AbortController();
   const timer = setTimeout(function () { controller.abort(); }, 5000);
   try {
-    const endpoint = new URL(url + '/healthz');
-    if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
-      throw new Error('服务器地址必须为 HTTP 或 HTTPS 地址，且不含凭据、查询参数或片段');
-    }
-    const response = await fetch(endpoint.href, {
+    const response = await fetch(endpoint, {
       cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal
     });
     const available = response.status === 200 && (await response.text()).trim() === 'ok';
@@ -1043,11 +1144,13 @@ async function handleCheckCloudHealth() {
 
 /** 读同步配置给 UI（**不含密码原文**，只告诉有没有）。 */
 async function handleGetSyncState() {
-  const state = await readState();
+  const sync = await readSyncSettings();
   const credential = await readSyncCredential();
+  const health = (await chrome.storage.session.get(HEALTH_KEY))[HEALTH_KEY];
   return {
     ok: true,
-    settings: state.settings.sync,
+    settings: sync,
+    health: health?.url === healthBase(sync) ? health : null,
     hasCredential: Boolean(credential),
     lastSync: lastSyncState,
     supported: typeof crypto !== 'undefined' && Boolean(crypto.subtle)
@@ -1132,7 +1235,7 @@ const HANDLERS = {
   GET_SITE_STATS: handleGetSiteStats,
   SET_UI_MODE: handleSetUiMode,
   GET_SYNC_STATE: handleGetSyncState,
-  CHECK_CLOUD_HEALTH: handleCheckCloudHealth,
+  CHECK_CLOUD_HEALTH: function () { return handleCheckCloudHealth(); },
   SET_SYNC_CONFIG: handleSetSyncConfig,
   SET_SYNC_CREDENTIAL: handleSetSyncCredential,
   SYNC_NOW: handleSyncNow,

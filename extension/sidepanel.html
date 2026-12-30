@@ -59,6 +59,13 @@
                 <button class="btn btn-primary btn-small" id="keep-save" type="submit">保存地址</button>
               </div>
             </form>
+            <label class="switch-row keep-save-row">
+              <input id="keep-auto-save" type="checkbox" role="switch" aria-label="自动保存 Cookie 有效期" aria-describedby="keep-save-result" disabled>
+              <span class="switch-copy">
+                <span class="switch-title">自动保存 Cookie 有效期</span>
+                <span class="switch-hint" id="keep-save-result" aria-live="polite"></span>
+              </span>
+            </label>
           </div>
 
           <div class="action-grid">
@@ -196,26 +203,29 @@
 
               <div class="sync-field">
                 <label class="field-label" for="sync-credential">密码</label>
-                <div class="password-field">
-                  <input id="sync-credential" class="text-input" type="password" autocomplete="off" placeholder="输入同步密码">
-                  <button id="btn-sync-toggle-password" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+                <div class="password-row">
+                  <div class="password-field">
+                    <input id="sync-credential" class="text-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="sync-hint" placeholder="请输入同步密码">
+                    <button id="btn-sync-toggle-password" class="icon-btn" type="button" aria-controls="sync-credential" aria-pressed="false"></button>
+                  </div>
+                  <button id="btn-sync-generate" class="icon-btn is-primary" type="button" aria-controls="sync-credential"></button>
                 </div>
               </div>
 
               <p class="save-hint" id="sync-hint">
-                使用<strong>用户名 + 密码</strong>在本机派生加密密钥，两者<strong>不会上传</strong>；
-                <strong>忘记后云端数据将无法恢复</strong>，请妥善保管。
+                用户名和密码<strong>不会上传</strong>，请妥善保管。忘记其中任一项，<strong>都无法恢复云端数据</strong>。
               </p>
-
-              <div class="sync-actions">
-                <button id="btn-sync-generate" class="btn btn-ghost btn-small" type="button">生成随机密码</button>
-                <button id="btn-sync-copy" class="btn btn-ghost btn-small" type="button">复制密码</button>
-                <button id="btn-sync-clear" class="btn btn-danger-ghost btn-small" type="button">清除密码</button>
-              </div>
             </div>
 
             <label class="field-label" for="sync-url">中转服务器地址</label>
             <input id="sync-url" class="text-input" type="url" placeholder="例如：https://sync.example.com">
+
+            <div class="health-row">
+              <label for="health-minutes" class="switch-title">云端健康检查</label>
+              <select id="health-minutes"></select>
+              <button id="btn-health" class="keep-link" type="button" disabled>立即检查</button>
+            </div>
+            <p class="switch-hint" id="health-detail" role="status">保存服务器地址后即可检查</p>
 
             <label class="switch-row" id="sync-enable-row">
               <input id="sync-toggle" type="checkbox" role="switch" aria-label="启用云同步">

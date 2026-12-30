@@ -122,7 +122,7 @@ test('service worker 启动时按已保存的 popup 模式重新应用', async (
   const w = loadWorker({
     version: 1,
     bySite: {},
-    settings: { uiMode: 'popup', sync: { enabled: false, name: 'default', url: '', spaceId: '' } }
+    settings: { uiMode: 'popup', sync: { enabled: false, name: 'default', url: '', spaceId: '', healthMinutes: 5 } }
   });
   await new Promise((r) => setImmediate(r));
 

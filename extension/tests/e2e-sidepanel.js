@@ -89,15 +89,61 @@ async function main() {
     credentialsUi.usernameLabel === '用户名' && credentialsUi.passwordLabel === '密码' &&
     credentialsUi.passwordType === 'password' && credentialsUi.grouped &&
     credentialsUi.usernameBeforePassword && credentialsUi.urlSeparate, JSON.stringify(credentialsUi));
+  const passwordIcons = await panel.evaluate(() =>
+    [...document.querySelectorAll('.password-row button')].map(button => ({
+      label: button.getAttribute('aria-label'),
+      iconOnly: button.textContent === '' && Boolean(button.title && button.querySelector('svg[aria-hidden=true]'))
+    })));
+  check('密码栏只保留显示和随机生成图标，均有悬停提示和读屏名称', passwordIcons.every(icon => icon.iconOnly) &&
+    passwordIcons.map(icon => icon.label).join('/') === '显示密码/生成随机密码');
   await panel.fill('#sync-credential', 'demo-pass');
   const hiddenValue = await panel.evaluate(() => document.getElementById('sync-credential').type);
-  await panel.click('#btn-sync-toggle-password');
+  await panel.keyboard.press('Tab');
+  await panel.keyboard.press('Space');
   const shownValue = await panel.evaluate(() => document.getElementById('sync-credential').type);
+  check('键盘可显示密码并切换眼睛图标状态',
+    await panel.locator('#btn-sync-toggle-password[aria-label="隐藏密码"][aria-pressed=true] svg').isVisible());
   await panel.click('#btn-sync-toggle-password');
   const hiddenAgain = await panel.evaluate(() => document.getElementById('sync-credential').type);
   check('密码显示/隐藏按钮只切换输入框类型，不改变输入内容',
-    hiddenValue === 'password' && shownValue === 'text' && hiddenAgain === 'password', `${hiddenValue}/${shownValue}/${hiddenAgain}`);
-  await panel.fill('#sync-credential', '');
+    hiddenValue === 'password' && shownValue === 'text' && hiddenAgain === 'password' &&
+    await panel.inputValue('#sync-credential') === 'demo-pass');
+  await panel.click('#btn-sync-generate');
+  check('随机密码填入输入框且不会自动保存', await panel.evaluate(async () => {
+    const field = document.getElementById('sync-credential');
+    return field.type === 'text' && field.value.length > 12 && !(await send('GET_SYNC_STATE')).hasCredential;
+  }));
+  await panel.fill('#sync-credential', 'test-only');
+  await panel.click('#btn-settings-save');
+  await panel.waitForFunction(() => document.getElementById('sync-credential').placeholder.includes('已保存'));
+  for (const width of [280, 320, 380]) {
+    await panel.setViewportSize({ width, height: 750 });
+    check(width + 'px 眼睛在密码框内，随机按钮在框外右侧且上下对齐', await panel.evaluate(() => {
+      const field = document.getElementById('sync-credential');
+      const box = field.closest('.password-field').getBoundingClientRect();
+      const eye = document.getElementById('btn-sync-toggle-password').getBoundingClientRect();
+      const shuffle = document.getElementById('btn-sync-generate').getBoundingClientRect();
+      const font = getComputedStyle(field);
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = font.font;
+      const fits = ctx.measureText(field.placeholder).width <= field.clientWidth -
+        parseFloat(font.paddingLeft) - parseFloat(font.paddingRight);
+      return fits && document.documentElement.scrollWidth <= innerWidth &&
+        eye.left >= field.getBoundingClientRect().right && eye.right <= box.right &&
+        eye.top >= box.top && eye.bottom <= box.bottom &&
+        shuffle.left > box.right && shuffle.top === box.top && shuffle.bottom === box.bottom;
+    }));
+  }
+  check('保存后密码框清空并恢复隐藏，已有密码不回显', await panel.evaluate(async () => {
+    const field = document.getElementById('sync-credential');
+    return (await send('GET_SYNC_STATE')).hasCredential && field.type === 'password' && !field.value;
+  }));
+  // 后续健康检查场景使用尚未配置密码的临时浏览器。
+  await panel.evaluate(async () => {
+    await send('SET_SYNC_CREDENTIAL', { credential: '' });
+    await refreshSync();
+  });
+  await panel.setViewportSize({ width: 1280, height: 720 });
   await panel.click('#btn-settings-back');
   await panel.locator('#main-view').waitFor({ state: 'visible' });
 

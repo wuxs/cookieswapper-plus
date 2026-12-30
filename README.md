@@ -12,6 +12,8 @@ Chrome MV3 扩展，用来**按域名保存与切换多账号 Cookie 会话**，
 
 - **多账号会话快照**：保存 / 应用 / 退出当前站点的 Cookie、localStorage、sessionStorage
 - **页面保活**（默认关闭）。浏览器定时访问本站指定页面，默认访问首页。可手填同源网址或选用当前页面路径，使用浏览器当前账号。是否续期由网站决定。
+- **自动保存 Cookie 有效期**（默认关闭）。开启后，保活成功且能确认是原账号时，把网站为同值 Cookie 签发的新有效期保存到该账号快照。
+- **云端健康检查**。保存中转服务器地址后，默认每 5 分钟在后台检查一次。设置中可调整间隔、关闭定时或立即检查。
 - **数据管理**。从主界面底部查看本机和云端各站点的账号数、Cookie 数，搜索域名或管理已开启的保活任务。查看云端统计不会触发同步。
 - **侧边栏 / 标准弹窗**：界面默认在侧边栏展开，可在设置中切换为标准 action popup；一键切换账号
 - **通用实现**：不包含针对任何特定网站的特殊代码或接口适配
@@ -116,6 +118,8 @@ across devices via the separate [DeadDrop](https://github.com/wuxs/deaddrop) rel
 - This repository contains only the extension: dependency-free static JavaScript;
   load the `extension/` folder as an unpacked extension.
 - Optional scheduled visits to a same-origin page use the current browser session. The site decides whether to renew it.
+- Opt in per site to save new expiration dates for unchanged cookies in the matching account snapshot.
+- A background health check probes the configured relay every five minutes by default. Adjust the interval, disable the schedule or run a check from Settings.
 - Data Management shows local and remote account and cookie counts by site. Viewing remote counts is read-only.
 - The optional backend is a separate zero-knowledge relay that only stores opaque
   ciphertext derived client-side from a space name + credential.

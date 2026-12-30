@@ -105,6 +105,12 @@
     status.classList.toggle('is-error', entry.status === 'error');
     status.textContent = '每 ' + entry.minutes + ' 分钟 · ' + visitLabel(entry);
     info.append(name, status);
+    if (entry.saveProfileId) {
+      const save = document.createElement('p');
+      save.classList.toggle('is-error', entry.saveStatus === 'error');
+      save.textContent = '自动保存 Cookie 有效期 · ' + renewalLabel(entry);
+      info.append(save);
+    }
     const stop = document.createElement('button');
     stop.type = 'button';
     stop.className = 'btn btn-ghost btn-small';

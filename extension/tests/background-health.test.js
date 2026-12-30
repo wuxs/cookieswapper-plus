@@ -13,8 +13,11 @@ function loadWorker(url, fetch, timers = {}) {
     setTimeout: timers.setTimeout || setTimeout,
     clearTimeout: timers.clearTimeout || clearTimeout,
     chrome: {
-      storage: { local: { get: async () => ({ cws_state: { settings: { sync: { url } } } }) } },
-      runtime: { onMessage: { addListener() {} } }
+      storage: {
+        local: { get: async () => ({ cws_state: { settings: { sync: { url } } } }) },
+        session: { set: async () => {} }
+      },
+      runtime: { onMessage: { addListener() {} }, sendMessage: async () => {} }
     }
   });
   vm.runInContext(source, context);

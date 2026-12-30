@@ -328,7 +328,8 @@ html.popup-mode body { overflow-y: auto; }
   background: #fff;
 }
 
-.text-input:focus {
+.text-input:focus,
+.password-field:has(input:focus) {
   outline: none;
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
@@ -724,46 +725,59 @@ html.popup-mode body { overflow-y: auto; }
 
 .sync-credentials {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
 .sync-credentials .field-label { margin-top: 0; }
 
+.password-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  gap: 8px;
+}
+
 .password-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  padding-right: 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
 }
 
 .password-field .text-input {
   flex: 1;
   min-width: 0;
+  padding-right: 2px;
+  border: none;
+  box-shadow: none;
 }
 
-.password-toggle {
-  flex: none;
-  padding: 7px 10px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: #fff;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+.password-row .icon-btn {
+  display: grid;
+  place-items: center;
+  padding: 0;
 }
 
-.password-toggle:hover {
-  color: var(--text);
-  border-color: var(--primary);
+.password-field .icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
 }
 
-.password-toggle:focus-visible {
+.password-row .icon-glyph { width: 17px; height: 17px; }
+.password-row .icon-btn:focus-visible {
   outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  outline-offset: -1px;
+}
+.password-field .icon-btn:hover,
+.password-field [aria-pressed="true"] {
+  color: var(--primary);
+  background: #eff6ff;
 }
 
 .sync-credentials .save-hint { margin-top: 0; }
-.sync-credentials .sync-actions { margin-top: 0; }
 
 .sync-actions {
   display: flex;
@@ -798,7 +812,26 @@ html.popup-mode body { overflow-y: auto; }
   font-size: 11px;
   color: var(--text-muted);
 }
-.keep-options select {
+.keep-save-row.switch-row {
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  margin-top: 3px;
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.health-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.health-row .switch-title { margin-right: auto; }
+#health-detail { margin: 3px 0 0; overflow-wrap: anywhere; }
+#health-detail.is-error { color: var(--danger); }
+.keep-options select, .health-row select {
   border: 1px solid #c7dbff;
   padding: 3px;
   font: inherit;

@@ -13,6 +13,12 @@
   const SCHEMA_VERSION = 1;
   const MAX_LABEL_LENGTH = 60;
   const KEEP_ALIVE_MINUTES = Object.freeze([15, 30, 60, 120]);
+  const HEALTH_MINUTES = Object.freeze([0, 5, 15, 30, 60]);
+
+  function healthEndpoint(base) {
+    if (!keepAliveOrigin(base) || /[?#\\\u0000-\u001f]/.test(base)) return '';
+    return new URL(base.replace(/\/+$/, '') + '/healthz').href;
+  }
 
   // 开关以完整来源为单位，默认只访问首页。
   function keepAliveOrigin(input) {
@@ -62,6 +68,12 @@
         lastAt: Number.isFinite(rule.lastAt) ? rule.lastAt : 0,
         status: ['ok', 'redirect', 'error'].includes(rule.status) ? rule.status : ''
       };
+      // 旧版保活任务不会自动获得写入快照的权限。
+      if (typeof rule.saveProfileId === 'string' && rule.saveProfileId.trim()) {
+        sites[origin].saveProfileId = rule.saveProfileId;
+        sites[origin].saveStatus = ['saved', 'unchanged', 'unmatched', 'error', 'skipped'].includes(rule.saveStatus)
+          ? rule.saveStatus : '';
+      }
     }
     return sites;
   }
@@ -428,7 +440,7 @@
   function defaultSettings() {
     return {
       uiMode: 'sidepanel', // sidepanel | popup
-      sync: { enabled: false, name: 'default', url: '', spaceId: '' }
+      sync: { enabled: false, name: 'default', url: '', spaceId: '', healthMinutes: 5 }
     };
   }
 
@@ -448,6 +460,7 @@
     const sync = isPlainObject(raw.sync) ? raw.sync : {};
     out.sync = {
       enabled: sync.enabled === true,
+      healthMinutes: HEALTH_MINUTES.includes(sync.healthMinutes) ? sync.healthMinutes : out.sync.healthMinutes,
       name: normalizeSyncName(sync.name) || 'default',
       url: typeof sync.url === 'string' ? sync.url.trim().slice(0, 500) : '',
       spaceId: typeof sync.spaceId === 'string' ? sync.spaceId.trim().slice(0, 128) : ''
@@ -972,6 +985,48 @@
     };
   }
 
+  // 自动保存比列表的「当前会话」提示更严格。只比较保活网址能用的身份
+  // Cookie，忽略防伪令牌和通用登录标记，拒绝缺失、冲突和多账号重合。
+  function matchRenewalProfile(profiles, cookies, url, now = Date.now()) {
+    const { hostname, protocol, pathname } = new URL(url);
+    function identity(c) {
+      if (!c.value || !isIdentityCookieName(c.name) || /csrf|xsrf|logged|^login$/i.test(c.name)) return false;
+      if (c.partitionKey || (c.secure && protocol !== 'https:')) return false;
+      const domain = normalizeDomain(c.domain);
+      if (hostname !== domain && (c.hostOnly || !hostname.endsWith('.' + domain))) return false;
+      const path = c.path || '/';
+      return pathname === path || pathname.startsWith(path.endsWith('/') ? path : path + '/');
+    }
+    const live = cookieValueMap(cookies.filter(identity), now);
+    if (!live.size) return null;
+    const matches = profiles.filter(function (profile) {
+      if (!profile.id || profile.deleted || !Array.isArray(profile.cookies)) return false;
+      const saved = profile.cookies.filter(identity);
+      return saved.length === live.size && saved.every(function (cookie) {
+        return isCookieUsable(cookie, now) && live.get(cookieKey(cookie))?.value === cookie.value;
+      });
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  // 只记录浏览器收到的有效期。保留原有值和安全属性，不新增 Cookie 或修改网页存储。
+  function saveCookieExpirations(profile, cookies, now = Date.now()) {
+    const live = new Map(cookies.map(c => [cookieKey(c), c]));
+    let changed = false;
+    for (const saved of profile.cookies) {
+      const current = live.get(cookieKey(saved));
+      if (!current || !saved.value || saved.value !== current.value || saved.partitionKey) continue;
+      if (!isCookieUsable(saved, now) || !isCookieUsable(current, now)) continue;
+      if (!Number.isFinite(saved.expirationDate) || !Number.isFinite(current.expirationDate)) continue;
+      if (saved.expirationDate === current.expirationDate) continue;
+      if (['hostOnly', 'secure', 'httpOnly', 'sameSite', 'session'].some(k => saved[k] !== current[k])) continue;
+      saved.expirationDate = current.expirationDate;
+      changed = true;
+    }
+    if (changed) profile.updatedAt = now;
+    return changed;
+  }
+
   /**
    * 导入合并。mode = 'merge'（按 id 覆盖同 id 的旧会话）或 'replace'（整体替换）。
    * 返回 { bySite, imported: [{site, id}] } —— 结果是新对象，不改动入参。
@@ -1459,6 +1514,10 @@
     SCHEMA_VERSION: SCHEMA_VERSION,
     MAX_LABEL_LENGTH: MAX_LABEL_LENGTH,
     KEEP_ALIVE_MINUTES: KEEP_ALIVE_MINUTES,
+    HEALTH_MINUTES: HEALTH_MINUTES,
+    healthEndpoint: healthEndpoint,
+    matchRenewalProfile: matchRenewalProfile,
+    saveCookieExpirations: saveCookieExpirations,
     keepAliveOrigin: keepAliveOrigin,
     parseKeepAliveAddress: parseKeepAliveAddress,
     sanitizeKeepAlive: sanitizeKeepAlive,

@@ -1148,7 +1148,7 @@ test('只有 storage 没有 cookie 的账号也不算「空」，不该被占位
 // ───────────────── 设置 ─────────────────
 
 test('sanitizeSettings 只认白名单字段，默认使用侧边栏', () => {
-  const OFF = { uiMode: 'sidepanel', sync: { enabled: false, name: 'default', url: '', spaceId: '' } };
+  const OFF = { uiMode: 'sidepanel', sync: { enabled: false, name: 'default', url: '', spaceId: '', healthMinutes: 5 } };
   assert.deepEqual(defaultSettings(), OFF);
 
   // 同步会在后台传数据，默认必须是关的（界面默认侧边栏）
@@ -1175,8 +1175,8 @@ test('sanitizeSettings 净化 sync 配置，且凭据绝不落在 settings 里',
 
   // 非布尔 / 非字符串一律回落
   const bad = sanitizeSettings({ sync: { enabled: 'yes', name: 123, url: 123, spaceId: null } });
-  assert.deepEqual(bad.sync, { enabled: false, name: 'default', url: '', spaceId: '' });
-  assert.deepEqual(sanitizeSettings({ sync: 'garbage' }).sync, { enabled: false, name: 'default', url: '', spaceId: '' });
+  assert.deepEqual(bad.sync, { enabled: false, name: 'default', url: '', spaceId: '', healthMinutes: 5 });
+  assert.deepEqual(sanitizeSettings({ sync: 'garbage' }).sync, { enabled: false, name: 'default', url: '', spaceId: '', healthMinutes: 5 });
   assert.equal(sanitizeSettings({ sync: { name: '  ' } }).sync.name, 'default', '空名称回落 default');
   assert.equal(sanitizeSettings({ sync: { name: 'x'.repeat(100) } }).sync.name.length, 64);
   assert.equal(normalizeSyncName('  MySpace  '), 'myspace');
@@ -1189,7 +1189,54 @@ test('sanitizeSettings 净化 sync 配置，且凭据绝不落在 settings 里',
   // **关键**：settings 会被导出进 JSON 文件，凭据（等于解密密钥）绝不能进这里
   const withCred = sanitizeSettings({ sync: { enabled: true, url: 'https://x', credential: 'SECRET' } });
   assert.equal(JSON.stringify(withCred).includes('SECRET'), false, '凭据不该出现在 settings 里');
-  assert.deepEqual(Object.keys(withCred.sync).sort(), ['enabled', 'name', 'spaceId', 'url']);
+  assert.deepEqual(Object.keys(withCred.sync).sort(), ['enabled', 'healthMinutes', 'name', 'spaceId', 'url']);
+});
+
+test('定时检查默认 5 分钟，允许关闭且不接受任意间隔或带凭据的地址', () => {
+  for (const healthMinutes of [0, 5, 15, 30, 60]) {
+    assert.equal(sanitizeSettings({ sync: { healthMinutes } }).sync.healthMinutes, healthMinutes);
+  }
+  for (const healthMinutes of [-1, 1, 9999, '0', null]) {
+    assert.equal(sanitizeSettings({ sync: { healthMinutes } }).sync.healthMinutes, 5);
+  }
+  assert.equal(core.healthEndpoint('https://sync.test/sub///'), 'https://sync.test/sub/healthz');
+  for (const url of ['', 'http:', 'file:///tmp', 'https://a:b@test', 'https://test?', 'https://test#fragment']) {
+    assert.equal(core.healthEndpoint(url), '');
+  }
+});
+
+test('自动保存需要唯一且完整的身份匹配，排除共享标志、过期、不同路径与冲突', () => {
+  const url = 'https://app.example.com/account';
+  const uid = { name: 'uid', value: 'test-user', domain: '.example.com', path: '/' };
+  const sid = { ...uid, name: 'sid', value: 'sample', path: '/account' };
+  const other = { ...uid, name: 'session', domain: 'other.example.com' };
+  const profile = { id: '1', cookies: [uid, sid, other, { ...sid, path: '/accounts' }] };
+  const match = (cookies, profiles = [profile]) => core.matchRenewalProfile(profiles, cookies, url);
+  assert.equal(match([uid, sid]), profile);
+  assert.equal(match([uid, sid], [profile, { ...profile, deleted: true }]), profile);
+  assert.equal(match([uid, sid], [profile, { ...profile, id: '2' }]), null);
+  for (const cookies of [[], [uid], [sid], [uid, { ...sid, value: 'different' }],
+    [uid, { ...sid, expirationDate: 1 }], [uid, { ...sid, storeId: '1' }]]) {
+    assert.equal(match(cookies), null);
+  }
+  for (const name of ['lang', 'logged_in', 'csrf_token', 'XSRF-TOKEN']) {
+    const cookies = [{ ...uid, name }];
+    assert.equal(match(cookies, [{ id: '1', cookies }]), null);
+  }
+});
+
+test('只保存已有同值 Cookie 的网站有效期，不加入新值，保留其他属性与网页存储', () => {
+  const c = { name: 'uid', domain: 'test', value: 'sample', expirationDate: 300, path: '/' };
+  const profile = { cookies: [c], updatedAt: 10, storages: { test: { local: { theme: 'dark' } } } };
+  const original = structuredClone(profile);
+  for (const patch of [{ value: 'different' }, { name: 'new' }, { path: '/admin' }, { storeId: '1' },
+    { secure: true }, { httpOnly: true }, { expirationDate: 1 }, { expirationDate: undefined }]) {
+    assert.equal(core.saveCookieExpirations(profile, [{ ...c, expirationDate: 400, ...patch }], 2000), false);
+  }
+  assert.deepEqual(profile, original);
+  assert.equal(core.saveCookieExpirations(profile, [{ ...c, expirationDate: 400 }], 2000), true);
+  assert.equal(core.saveCookieExpirations(profile, [{ ...c }], 3000), false);
+  assert.deepEqual(profile, { ...original, cookies: [{ ...original.cookies[0], expirationDate: 400 }], updatedAt: 2000 });
 });
 
 test('parseStoredState 保留 settings 并能从坏数据恢复默认', () => {

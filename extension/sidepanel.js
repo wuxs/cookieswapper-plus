@@ -21,6 +21,8 @@ const els = {
   keepOptions: document.getElementById('keep-options'),
   keepMinutes: document.getElementById('keep-minutes'),
   keepResult: document.getElementById('keep-result'),
+  keepAutoSave: document.getElementById('keep-auto-save'),
+  keepSaveResult: document.getElementById('keep-save-result'),
   keepPath: document.getElementById('keep-path'),
   keepEdit: document.getElementById('keep-edit'),
   keepEditor: document.getElementById('keep-editor'),
@@ -43,6 +45,9 @@ const els = {
   syncStatus: document.getElementById('sync-status'),
   cloudStatus: document.getElementById('cloud-status'),
   cloudStatusText: document.getElementById('cloud-status-text'),
+  healthMinutes: document.getElementById('health-minutes'),
+  healthDetail: document.getElementById('health-detail'),
+  btnHealth: document.getElementById('btn-health'),
   syncName: document.getElementById('sync-name'),
   syncUrl: document.getElementById('sync-url'),
   syncCredential: document.getElementById('sync-credential'),
@@ -50,8 +55,6 @@ const els = {
   syncHint: document.getElementById('sync-hint'),
   syncToggle: document.getElementById('sync-toggle'),
   btnSyncGenerate: document.getElementById('btn-sync-generate'),
-  btnSyncCopy: document.getElementById('btn-sync-copy'),
-  btnSyncClear: document.getElementById('btn-sync-clear'),
   btnSyncNow: document.getElementById('btn-sync-now'),
   saveForm: document.getElementById('save-form'),
   labelInput: document.getElementById('label-input'),
@@ -166,6 +169,16 @@ async function useCurrentPage() {
   }
 }
 
+function renewalLabel(rule) {
+  const labels = {
+    saved: '已保存新有效期', unchanged: '有效期未变', skipped: '访问未成功，已跳过',
+    unmatched: '未能确认原会话，请核对后手动保存', error: '保存失败，下次保活时重试'
+  };
+  return labels[rule.saveStatus] || '等待下次保活';
+}
+
+let savedAccountLabels = new Map();
+
 function renderKeepAlive(rule) {
   const path = rule?.visitPath || '/';
   if (!rule || savedVisitPath !== path) editKeepAddress(false);
@@ -180,20 +193,39 @@ function renderKeepAlive(rule) {
   els.keepResult.textContent = rule ? visitLabel(rule) : '';
   els.keepResult.classList.toggle('is-error', Boolean(rule && rule.status === 'error'));
   els.keepResult.title = '仅表示页面访问结果，登录是否续期由网站决定';
+  const target = rule?.saveProfileId;
+  els.keepAutoSave.disabled = keepPending || !rule || (!target && !currentMatch);
+  els.keepAutoSave.checked = Boolean(target);
+  els.keepSaveResult.classList.toggle('is-error', rule?.saveStatus === 'error');
+  if (target) {
+    const label = savedAccountLabels.get(target);
+    els.keepSaveResult.textContent = !label ? '未找到绑定账号，请关闭自动保存'
+      : '「' + label + '」' + (target === currentMatch?.profileId ? renewalLabel(rule) : '未匹配当前账号，暂停保存');
+  } else {
+    els.keepSaveResult.textContent = currentMatch
+      ? '保活成功后，仅更新「' + currentMatch.label + '」中值未变的 Cookie'
+      : '请先登录并保存当前会话';
+  }
 }
 
-async function changeKeepAlive(address) {
+async function changeKeepAlive(address, autoSave) {
   const origin = currentOrigin;
   const tabId = currentTabId;
   const enabled = els.keepToggle.checked;
   const minutes = Number(els.keepMinutes.value);
   keepPending = true;
-  els.keepEdit.disabled = els.keepToggle.disabled = els.keepMinutes.disabled = true;
+  els.keepAutoSave.disabled = els.keepEdit.disabled = els.keepToggle.disabled = els.keepMinutes.disabled = true;
   for (const field of els.keepEditor.elements) field.disabled = true;
   try {
-    const result = unwrap(await send('SET_KEEP_ALIVE', { origin, tabId, enabled, minutes, address }), '无法保存保活设置');
+    const result = unwrap(await send('SET_KEEP_ALIVE', {
+      origin, tabId, enabled, minutes, address, autoSave, profileId: currentMatch?.profileId
+    }), '无法保存保活设置');
     if (tabId !== currentTabId || origin !== currentOrigin) return;
     if (address !== undefined) editKeepAddress(false);
+    if (autoSave !== undefined) {
+      showToast(autoSave ? '已开启自动保存 Cookie 有效期' : '已关闭自动保存', 'success');
+      return;
+    }
     showToast(enabled ? '每 ' + minutes + ' 分钟访问 ' + origin + visitPathLabel(result.rule.visitPath) : '已关闭页面保活', 'success');
   } catch (err) {
     if (address !== undefined && !els.keepEditor.hidden) keepAddressHint(err.message, true);
@@ -209,6 +241,7 @@ function renderSite(state) {
   if (currentTabId !== state.tabId || currentOrigin !== state.origin) editKeepAddress(false);
   currentOrigin = state.origin || '';
   currentTabId = state.tabId;
+  savedAccountLabels = new Map((state.profiles || []).map(p => [p.id, p.label]));
   renderKeepAlive(state.keepAlive);
   els.siteKey.textContent = state.site || '—';
   els.siteHost.textContent = currentOrigin || state.host || '当前标签页不支持此扩展';
@@ -250,7 +283,6 @@ function openSettings() {
   document.title = '设置 - Cookie Swapper Plus';
   window.scrollTo(0, 0);
   refresh();
-  refreshSync(true);
 }
 
 function closeSettings() {
@@ -273,6 +305,9 @@ const ACTION_ICONS = {
   login: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3',
   // 两张纸：复制
   copy: 'M9 9h10v10H9zM5 15H4V4h11v1',
+  eye: 'M2 12Q6 4.8 12 4.8T22 12Q18 19.2 12 19.2T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  eyeOff: 'M3 3l18 18M9.5 5.1Q10.7 4.8 12 4.8 18 4.8 22 12Q21 14 19 16M6 6.8Q3.7 8.7 2 12Q6 19.2 12 19.2 15 19.2 17.5 17.5M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  shuffle: 'M3 6h2c5 0 9 12 14 12h2M17.5 14.5 21 18l-3.5 3.5M3 18h2c1.8 0 3.5-1.6 5.2-3.6M13.8 9.6C15.5 7.6 17.2 6 19 6h2M17.5 2.5 21 6l-3.5 3.5',
   // 笔：重命名
   rename: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   // 垃圾桶：删除
@@ -302,6 +337,12 @@ function buildIcon(name) {
   return svg;
 }
 
+function setActionIcon(button, name, label) {
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.replaceChildren(buildIcon(name));
+}
+
 /**
  * 造一颗操作按钮。
  *
@@ -319,9 +360,7 @@ function buildActionButton(name, label, className, handler) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'icon-btn ' + className;
-  button.setAttribute('aria-label', label);
-  button.title = label;
-  button.append(buildIcon(name));
+  setActionIcon(button, name, label);
   button.addEventListener('click', handler);
   return button;
 }
@@ -747,7 +786,7 @@ async function signOutCurrentSite() {
 // 云端是**纯中转**：没有注册/登录，用户名和密码共同决定空间和密钥。
 // 载荷在本机加密后才上传，服务端拿不到解密能力 —— 忘记任一项就永远打不开云端数据。
 
-const CLOUD_HEALTH_INTERVAL_MS = 30000;
+const CLOUD_HEALTH_CACHE_MS = 30000;
 let cloudHealthUrl = '';
 let cloudHealthCheckedAt = 0;
 let cloudHealthRequest = 0;
@@ -758,6 +797,40 @@ function renderCloudHealth(variant, text, detail) {
   if (variant) els.cloudStatus.classList.add('is-' + variant);
   els.cloudStatusText.textContent = text;
   els.cloudStatus.title = (detail ? detail + ' · ' : '') + '点击打开设置';
+  els.healthDetail.textContent = detail || text;
+  els.healthDetail.classList.toggle('is-error', variant === 'error');
+  els.btnHealth.disabled = !cloudHealthUrl || cloudHealthPending;
+  els.btnHealth.title = '检查已保存的中转服务器地址';
+}
+
+function displayHealth(result) {
+  cloudHealthCheckedAt = result.checkedAt || Date.now();
+  const time = new Date(cloudHealthCheckedAt).toLocaleString('zh-CN', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+  renderCloudHealth(result.available ? 'ok' : 'error', result.available ? '云端可用' : '云端不可用',
+    time + ' · ' + (result.message || ''));
+}
+
+function loadHealth(conf, last, force) {
+  const url = (conf.url || '').trim().replace(/\/+$/, '');
+  if (url && url !== cloudHealthUrl) {
+    cloudHealthRequest++;
+    cloudHealthUrl = url;
+    cloudHealthPending = false;
+    cloudHealthCheckedAt = 0;
+  }
+  if (url && (!force || !conf.healthMinutes) && !cloudHealthPending) {
+    if (last?.url === url && (!conf.healthMinutes || Date.now() - last.checkedAt < conf.healthMinutes * 60000)) {
+      displayHealth(last);
+      return;
+    }
+    if (!conf.healthMinutes) {
+      renderCloudHealth('', '云端待检查', '定时检查已关闭，可手动检查已保存的地址');
+      return;
+    }
+  }
+  refreshCloudHealth(url, force);
 }
 
 /** 合并重复检查，并丢弃切换服务器前尚未完成的旧结果。 */
@@ -771,7 +844,7 @@ async function refreshCloudHealth(baseUrl, force) {
     renderCloudHealth('', '云端未配置', '尚未配置中转服务器地址');
     return;
   }
-  if (url === cloudHealthUrl && (cloudHealthPending || (!force && Date.now() - cloudHealthCheckedAt < CLOUD_HEALTH_INTERVAL_MS))) return;
+  if (url === cloudHealthUrl && (cloudHealthPending || (!force && Date.now() - cloudHealthCheckedAt < CLOUD_HEALTH_CACHE_MS))) return;
 
   cloudHealthUrl = url;
   cloudHealthPending = true;
@@ -784,36 +857,40 @@ async function refreshCloudHealth(baseUrl, force) {
       renderCloudHealth('', '云端待检查', '服务器配置已变更，等待重新检查');
       return;
     }
-    cloudHealthCheckedAt = Date.now();
-    renderCloudHealth(result.available ? 'ok' : 'error', result.available ? '云端可用' : '云端不可用', result.message || '');
+    displayHealth(result);
   } catch (err) {
     if (request !== cloudHealthRequest) return;
     cloudHealthCheckedAt = Date.now();
     renderCloudHealth('error', '云端不可用', err.message);
   } finally {
-    if (request === cloudHealthRequest) cloudHealthPending = false;
+    if (request === cloudHealthRequest) {
+      cloudHealthPending = false;
+      els.btnHealth.disabled = !cloudHealthUrl;
+    }
   }
 }
 
 /** 密码输入框默认只显示圆点，允许用户临时查看已输入内容。 */
 function setPasswordVisibility(visible) {
   els.syncCredential.type = visible ? 'text' : 'password';
-  els.btnSyncTogglePassword.textContent = visible ? '隐藏' : '显示';
-  els.btnSyncTogglePassword.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+  setActionIcon(els.btnSyncTogglePassword, visible ? 'eyeOff' : 'eye', visible ? '隐藏密码' : '显示密码');
   els.btnSyncTogglePassword.setAttribute('aria-pressed', String(visible));
 }
 
 /** 读同步配置并渲染。**不回显密码原文**（background 只告诉有没有）。 */
-async function refreshSync(forceHealth) {
+async function refreshSync(forceHealth, preserveDraft) {
   try {
     const result = unwrap(await send('GET_SYNC_STATE'), '读取同步状态失败');
     const conf = result.settings || {};
 
-    // 名称、地址与开关每次都用服务端的真实值回填，避免 UI 与存储不一致
-    if (document.activeElement !== els.syncName) els.syncName.value = conf.name || 'default';
-    if (document.activeElement !== els.syncUrl) els.syncUrl.value = conf.url || '';
-    els.syncToggle.checked = Boolean(conf.enabled);
-    refreshCloudHealth(conf.url, forceHealth);
+    // 后台自动保存触发同步时，不覆盖用户正在编辑的设置。
+    if (!preserveDraft) {
+      if (document.activeElement !== els.syncName) els.syncName.value = conf.name || 'default';
+      if (document.activeElement !== els.syncUrl) els.syncUrl.value = conf.url || '';
+      els.syncToggle.checked = Boolean(conf.enabled);
+      els.healthMinutes.value = String(conf.healthMinutes);
+    }
+    loadHealth(conf, result.health, forceHealth);
 
     els.syncStatus.classList.remove('is-ok', 'is-error');
     els.syncStatus.title = '';
@@ -833,9 +910,7 @@ async function refreshSync(forceHealth) {
     }
 
     // 密码框空着时给个占位提示，说明「留空 = 不修改」
-    els.syncCredential.placeholder = result.hasCredential
-      ? '已保存，留空表示不修改'
-      : '请输入同步密码';
+    els.syncCredential.placeholder = result.hasCredential ? '已保存，可留空' : '请输入同步密码';
   } catch (err) {
     els.syncStatus.textContent = '读取失败';
     els.syncStatus.classList.add('is-error');
@@ -853,18 +928,7 @@ function generateSyncCredential() {
   }
   els.syncCredential.value = credential;
   setPasswordVisibility(true);
-  showToast('已生成随机密码，请复制并妥善保存 —— 丢失后云端数据无法恢复', 'success');
-}
-
-/** 复制当前输入框里的密码（已保存的密码不回显，需要用户自己备份）。 */
-async function copySyncCredential() {
-  const credential = els.syncCredential.value.trim();
-  if (!credential) {
-    showToast('输入框为空。已保存的密码不会回显，请使用你备份的密码', 'error');
-    return;
-  }
-  const ok = await writeClipboard(credential);
-  showToast(ok ? '已复制密码，请妥善保存' : '复制失败：浏览器拒绝写入剪贴板', ok ? 'success' : 'error');
+  showToast('已生成随机密码，请先备份再保存', 'success');
 }
 
 /** 保存设置页的全部改动：显示方式 + 同步地址/开关 + 可选的密码。 */
@@ -882,6 +946,7 @@ async function saveSettings() {
     await unwrap(await send('SET_SYNC_CONFIG', {
       name: name,
       url: els.syncUrl.value.trim(),
+      healthMinutes: Number(els.healthMinutes.value),
       enabled: els.syncToggle.checked
     }), '保存同步设置失败');
 
@@ -902,22 +967,6 @@ async function saveSettings() {
     await refreshSync(true);
   } finally {
     els.btnSettingsSave.disabled = false;
-  }
-}
-
-/** 清除本机保存的同步密码（同时关掉同步开关）。 */
-async function clearSyncCredential() {
-  els.btnSyncClear.disabled = true;
-  try {
-    unwrap(await send('SET_SYNC_CREDENTIAL', { credential: '' }), '清除密码失败');
-    els.syncCredential.value = '';
-    setPasswordVisibility(false);
-    showToast('已清除本机密码。云端数据仍在，但需要相同的用户名和密码才能再打开', 'success');
-    await refreshSync();
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    els.btnSyncClear.disabled = false;
   }
 }
 
@@ -1023,6 +1072,7 @@ for (const minutes of core.KEEP_ALIVE_MINUTES) {
   els.keepMinutes.add(new Option(String(minutes), String(minutes)));
 }
 els.keepToggle.addEventListener('change', function () { changeKeepAlive(); });
+els.keepAutoSave.addEventListener('change', function () { changeKeepAlive(undefined, els.keepAutoSave.checked); });
 els.keepMinutes.addEventListener('change', function () { changeKeepAlive(); });
 els.keepEdit.addEventListener('click', function () { editKeepAddress(true); });
 els.keepCurrent.addEventListener('click', useCurrentPage);
@@ -1070,13 +1120,17 @@ els.importFile.addEventListener('change', function () {
   const file = els.importFile.files && els.importFile.files[0];
   if (file) importProfiles(file);
 });
+setPasswordVisibility(false);
+setActionIcon(els.btnSyncGenerate, 'shuffle', '生成随机密码');
 els.btnSyncTogglePassword.addEventListener('click', function () {
   setPasswordVisibility(els.syncCredential.type === 'password');
 });
 els.btnSyncGenerate.addEventListener('click', generateSyncCredential);
-els.btnSyncCopy.addEventListener('click', copySyncCredential);
-els.btnSyncClear.addEventListener('click', clearSyncCredential);
 els.btnSyncNow.addEventListener('click', syncNow);
+for (const minutes of core.HEALTH_MINUTES) {
+  els.healthMinutes.add(new Option(minutes ? '每 ' + minutes + ' 分钟' : '关闭定时', String(minutes)));
+}
+els.btnHealth.addEventListener('click', function () { refreshCloudHealth(cloudHealthUrl, true); });
 
 // 切换标签页 / 页面跳转时同步刷新站点与会话列表。
 chrome.tabs.onActivated.addListener(function () { if (!els.mainView.hidden) refresh(); });
@@ -1087,14 +1141,11 @@ chrome.tabs.onUpdated.addListener(function (tabId, changeInfo) {
 // 同步是后台触发的（自动推送 / 定时），完成后要更新同步区显示
 chrome.runtime.onMessage.addListener(function (message) {
   if (!message) return;
-  if (message.type === 'SYNC_STATE') refreshSync();
-});
-
-setInterval(function () {
-  if (!document.hidden) refreshCloudHealth(cloudHealthUrl);
-}, CLOUD_HEALTH_INTERVAL_MS);
-document.addEventListener('visibilitychange', function () {
-  if (!document.hidden) refreshCloudHealth(cloudHealthUrl, true);
+  if (message.type === 'SYNC_STATE') refreshSync(false, !els.settingsView.hidden);
+  if (message.type === 'CLOUD_HEALTH_STATE' && message.result.url === cloudHealthUrl
+      && !cloudHealthPending && message.result.checkedAt >= cloudHealthCheckedAt) {
+    displayHealth(message.result);
+  }
 });
 
 refresh();
