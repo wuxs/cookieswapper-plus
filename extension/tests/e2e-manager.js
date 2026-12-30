@@ -192,6 +192,8 @@ module.exports = async function testManager({ context, sw, panel, check }) {
     check('云同步设置可直达云端统计并返回', await panel.isVisible('#settings-view'));
 
     await panel.goto(panel.url() + '?mode=popup');
+    check('标准弹窗显示当前插件版本', await panel.evaluate(() =>
+      document.querySelector('#main-view .app-version').textContent === 'v' + chrome.runtime.getManifest().version));
     await panel.click('#btn-open-manager');
     await panel.waitForSelector('#site-rows tr');
     const protectedFromLateResponse = await panel.evaluate(async () => {

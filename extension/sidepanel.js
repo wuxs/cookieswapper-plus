@@ -8,6 +8,12 @@
 
 const core = globalThis.CookieSwapperCore;
 
+const appVersion = chrome.runtime.getManifest().version;
+for (const label of document.querySelectorAll('.app-version')) {
+  label.textContent = 'v' + appVersion;
+  label.title = '当前插件版本 ' + appVersion;
+}
+
 /** 以标准弹窗方式打开（background 通过 action.setPopup 传入 mode=popup）。 */
 if (new URLSearchParams(window.location.search).get('mode') === 'popup') {
   document.documentElement.classList.add('popup-mode');

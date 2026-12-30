@@ -70,8 +70,13 @@ async function main() {
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
   await sleep(400);
 
+  const version = await sw.evaluate(() => 'v' + chrome.runtime.getManifest().version);
+  const homeVersion = panel.locator('#main-view .app-version');
+  check('首页显示当前加载的扩展版本', await homeVersion.isVisible() && await homeVersion.textContent() === version);
   await panel.click('#btn-open-settings');
   await panel.locator('#settings-view').waitFor({ state: 'visible' });
+  const settingsVersion = panel.locator('#settings-view .app-version');
+  check('设置页版本与扩展清单一致', await settingsVersion.isVisible() && await settingsVersion.textContent() === version);
   const credentialsUi = await panel.evaluate(() => {
     const username = document.getElementById('sync-name');
     const password = document.getElementById('sync-credential');
